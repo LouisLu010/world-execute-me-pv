@@ -1,12 +1,8 @@
+import { themes, type Palette } from './theme'
 export type Context = CanvasRenderingContext2D
 export const mono = '"JetBrains Mono", "Fira Code", monospace'
-export const ink = {
-  mint: '#65ffbd', frost: '#eef9f9', dim: '#acc4c4', muted: '#779591', line: '#769d95',
-  cyan: '#a3f2f2', purple: '#dca7ff', cream: '#ffeeca', green: '#75e79c',
-}
-
 export function text(ctx: Context, value: string, x: number, y: number, size: number,
-  color: string = ink.frost, bold = false, align: CanvasTextAlign = 'left') {
+  color: string = themes.sandbox.frost, bold = false, align: CanvasTextAlign = 'left') {
   ctx.font = `${bold ? 700 : 400} ${size}px ${mono}`
   ctx.textAlign = align
   ctx.textBaseline = 'middle'
@@ -21,13 +17,13 @@ export class Grid {
   readonly pitch: number
 
   constructor(private ctx: Context, private x: number, private y: number,
-    w: number, h: number, private size: number, private leading: number) {
+    w: number, h: number, private size: number, private leading: number, private ink: Palette = themes.sandbox) {
     this.pitch = size * 0.6
     this.cols = Math.max(0, Math.floor(w / this.pitch))
     this.rows = Math.max(0, Math.floor(h / leading))
   }
 
-  write(col: number, row: number, value: string, color: string = ink.frost) {
+  write(col: number, row: number, value: string, color: string = this.ink.frost) {
     if (row < 0 || row >= this.rows || col >= this.cols) return
     const start = Math.max(0, col)
     const run = Array.from(value).slice(start - col, this.cols - col).join('')
@@ -36,7 +32,7 @@ export class Grid {
 
   cursor(col: number, row: number) {
     if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) return
-    this.ctx.fillStyle = ink.mint
+    this.ctx.fillStyle = this.ink.mint
     this.ctx.fillRect(this.x + col * this.pitch, this.y + row * this.leading + 2, this.pitch, this.leading - 4)
   }
 }

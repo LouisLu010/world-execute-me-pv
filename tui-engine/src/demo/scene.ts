@@ -1,8 +1,25 @@
-import { type Context, ink, text } from '../engine/grid'
-import { HEIGHT, WIDTH, timecode } from '../engine/math'
+import { type Context, Grid, mono, text } from '../engine/grid'
+import { HEIGHT, WIDTH, pad, timecode } from '../engine/math'
 import { editor, inspect, spectrum, terminal } from './panes'
 import { BPM, bandsAt, wm } from './timeline'
 import { torus } from './torus'
+import { LYRIC_Y } from '../engine/wm'
+import { lyricAt, lyricCount } from '../engine/lyrics'
+import { themes, type ThemeName, type Palette } from '../engine/theme'
+import { FloatingLayer } from '../engine/floating'
+
+export class Stage {
+  theme: ThemeName = 'sandbox'
+  status = 'SANDBOX'
+  depth: number | null = null
+  readonly floating = new FloatingLayer()
+
+  layoutAt(t: number) {
+    return { ...wm.at(t, this.depth), floating: this.floating.at(t), lyricY: LYRIC_Y }
+  }
+
+  draw = (ctx: Context, t: number, fft?: Uint8Array) => scene(ctx, this, t, fft)
+}
 
 const titles: Record<string, [string, string, string]> = {
   code: ['01  agent.ts', 'EDIT', 'M10 6L1 13 10 20M28 6L37 13 28 20M23 2L15 24'],
@@ -12,7 +29,7 @@ const titles: Record<string, [string, string, string]> = {
   inspect: ['05  process.info', 'LOCAL', 'M3 6L14 14 3 22M18 22H34'],
 }
 
-function path(ctx: Context, data: string, x: number, y: number, line = 2.4) {
+function path(ctx: Context, ink: Palette, data: string, x: number, y: number, line = 2.4) {
   ctx.save()
   ctx.translate(x, y)
   ctx.lineWidth = line
@@ -23,8 +40,8 @@ function path(ctx: Context, data: string, x: number, y: number, line = 2.4) {
   ctx.restore()
 }
 
-function header(ctx: Context, t: number) {
-  ctx.fillStyle = '#071613'
+function header(ctx: Context, ink: Palette, t: number, status: string) {
+  ctx.fillStyle = ink.header
   ctx.fillRect(0, 0, WIDTH, 57)
   ctx.fillStyle = ink.line
   ctx.fillRect(0, 56, WIDTH, 1.5)
@@ -33,29 +50,31 @@ function header(ctx: Context, t: number) {
   ctx.beginPath()
   ctx.roundRect(26, 13, 64, 32, 4)
   ctx.stroke()
-  path(ctx, 'M0 0L10 7 0 14M16 15H30', 42, 22, 3)
+  path(ctx, ink, 'M0 0L10 7 0 14M16 15H30', 42, 22, 3)
   text(ctx, 'world.execute(me)', 115, 29, 28, ink.frost, true)
   text(ctx, '/ local-agent', 418, 29, 25, ink.dim)
   ctx.beginPath()
-  ctx.arc(1444, 29, 7, 0, 2 * Math.PI)
+  ctx.font = '700 24px ' + mono
+  const x = Math.round(1567 - ctx.measureText(status).width)
+  ctx.arc(x - 22, 29, 7, 0, 2 * Math.PI)
   ctx.fillStyle = ink.mint
   ctx.fill()
-  text(ctx, 'SANDBOX', 1466, 29, 24, ink.mint, true)
+  text(ctx, status, x, 29, 24, ink.mint, true)
   text(ctx, `|  ${BPM} BPM  |  ${timecode(t)}`, WIDTH - 24, 29, 23, ink.frost, false, 'right')
 }
 
-function frame(ctx: Context, id: string, w: number, h: number, focus: boolean) {
-  const [label, badge, glyph] = titles[id]
-  ctx.fillStyle = '#061010'
+function frame(ctx: Context, ink: Palette, [label, badge, glyph]: [string, string, string],
+  w: number, h: number, focus: boolean) {
+  ctx.fillStyle = ink.pane
   ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = '#0d1e1c'
+  ctx.fillStyle = ink.title
   ctx.fillRect(0, 0, w, 48)
-  ctx.fillStyle = '#45615b'
+  ctx.fillStyle = ink.divider
   ctx.fillRect(0, 47, w, 1.5)
   ctx.strokeStyle = focus ? ink.mint : ink.line
   ctx.lineWidth = focus ? 4 : 1.5
   ctx.strokeRect(1, 1, w - 2, h - 2)
-  ctx.strokeStyle = focus ? ink.mint : '#bdede3'
+  ctx.strokeStyle = focus ? ink.mint : ink.corner
   ctx.lineWidth = focus ? 4 : 2
   for (const x of [4, w - 4]) {
     for (const y of [4, h - 4]) {
@@ -66,7 +85,7 @@ function frame(ctx: Context, id: string, w: number, h: number, focus: boolean) {
       ctx.stroke()
     }
   }
-  path(ctx, glyph, 23, 10)
+  path(ctx, ink, glyph, 23, 10)
   text(ctx, label, 82, 25, 25, ink.frost, true)
   const width = badge.length * 13 + 26
   if (w < 110 + 15 * label.length + width) return
@@ -78,21 +97,49 @@ function frame(ctx: Context, id: string, w: number, h: number, focus: boolean) {
   text(ctx, badge, w - 22 - width / 2, 25, 21, ink.mint, false, 'center')
 }
 
-export function scene(ctx: Context, t: number, fft?: Uint8Array) {
-  ctx.fillStyle = '#030d0c'
+function lyrics(ctx: Context, ink: Palette, t: number) {
+  const line = lyricAt(t)
+  const y = LYRIC_Y + 39
+  ctx.fillStyle = ink.header
+  ctx.fillRect(0, LYRIC_Y, WIDTH, HEIGHT - LYRIC_Y)
+  ctx.fillStyle = ink.line
+  ctx.fillRect(0, LYRIC_Y, WIDTH, 1.5)
+  path(ctx, ink, 'M0 9V17M7 3V23M14 7V19M21 0V26M28 6V20M35 10V16', 34, y - 13, 3)
+  text(ctx, 'LYRICS', 92, y, 22, ink.dim, true)
+  text(ctx, (line ? pad(line.index + 1) : '--') + ' / ' + pad(lyricCount), WIDTH - 36, y, 22, ink.dim, false, 'right')
+  if (!line) return
+  ctx.font = '700 30px "JetBrains Mono", "Fira Code", "Noto Sans Mono CJK SC", "Microsoft YaHei", monospace'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'center'
+  ctx.fillStyle = ink.mint
+  ctx.fillText(line.text, WIDTH / 2, y, WIDTH - 500)
+  ctx.fillStyle = ink.mint
+  ctx.fillRect(0, HEIGHT - 3, WIDTH * (t - line.time) / (line.end - line.time), 3)
+}
+
+function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
+  const ink = themes[stage.theme]
+  ctx.fillStyle = ink.backdrop
   ctx.fillRect(0, 0, WIDTH, HEIGHT)
-  header(ctx, t)
-  const layout = wm.at(t)
-  if (layout.docker > 0) {
+  header(ctx, ink, t, stage.status)
+  const layout = stage.layoutAt(t)
+  // Clip the desktop, including all overlays, above the permanent caption rail.
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, WIDTH, LYRIC_Y)
+  ctx.clip()
+  for (const shell of layout.layers) {
+    const { x, y, w, h } = shell.bounds
+    const accent = shell.level === 1 ? ink.cyan : shell.level === 2 ? ink.purple : ink.cream
     ctx.save()
-    ctx.globalAlpha = layout.docker
-    ctx.fillStyle = '#101929'
-    ctx.fillRect(24, 76, WIDTH - 48, HEIGHT - 98)
+    ctx.globalAlpha = shell.opacity
+    ctx.fillStyle = shell.level === 1 ? ink.container : ink.title
+    ctx.fillRect(x, y, w, h)
     ctx.lineWidth = 3
-    ctx.strokeStyle = ink.cyan
-    ctx.strokeRect(24, 76, WIDTH - 48, HEIGHT - 98)
-    text(ctx, 'DOCKER  /  local-agent:latest', 52, 109, 25, ink.cyan, true)
-    text(ctx, 'container  0x67ffb1    |    bridge: none', WIDTH - 52, HEIGHT - 51, 22, ink.cyan, false, 'right')
+    ctx.strokeStyle = accent
+    ctx.strokeRect(x, y, w, h)
+    text(ctx, shell.name, x + 26, y + 29, 24, accent, true)
+    text(ctx, shell.footer, x + w - 26, y + h - 28, 21, accent, false, 'right')
     ctx.restore()
   }
   const bands = bandsAt(t, fft)
@@ -109,7 +156,7 @@ export function scene(ctx: Context, t: number, fft?: Uint8Array) {
     ctx.beginPath()
     ctx.rect(0, 0, w, h)
     ctx.clip()
-    frame(ctx, p.id, w, h, p.focused)
+    frame(ctx, ink, titles[p.id], w, h, p.focused)
     if (w > 100 && h > 90) {
       ctx.translate(4, 49)
       ctx.beginPath()
@@ -117,13 +164,30 @@ export function scene(ctx: Context, t: number, fft?: Uint8Array) {
       ctx.clip()
       const width = w - 8, height = h - 53
       switch (p.id) {
-        case 'code': editor(ctx, width, height, t); break
-        case 'torus': torus(ctx, width, height, t, Math.max(...bands.slice(0, 12))); break
-        case 'terminal': terminal(ctx, width, height, t); break
-        case 'spectrum': spectrum(ctx, width, height, bands); break
-        case 'inspect': inspect(ctx); break
+        case 'code': editor(ctx, ink, width, height, t); break
+        case 'torus': torus(ctx, ink, width, height, t, Math.max(...bands.slice(0, 12))); break
+        case 'terminal': terminal(ctx, ink, width, height, t); break
+        case 'spectrum': spectrum(ctx, ink, width, height, bands); break
+        case 'inspect': inspect(ctx, ink); break
       }
     }
     ctx.restore()
   }
+  for (const p of layout.floating) {
+    const { x, y, w, h } = p
+    ctx.save()
+    ctx.globalAlpha = p.opacity
+    ctx.translate(x + w / 2, y + h / 2)
+    ctx.rotate(p.angle * Math.PI / 180)
+    ctx.translate(-w / 2, -h / 2)
+    ctx.beginPath()
+    ctx.rect(0, 0, w, h)
+    ctx.clip()
+    frame(ctx, ink, [p.title ?? p.id, p.badge ?? 'PID', titles.terminal[2]], w, h, true)
+    const grid = new Grid(ctx, 20, 61, w - 40, h - 70, 22, 30, ink)
+    p.text?.split('\n').forEach((line, row) => grid.write(0, row, line))
+    ctx.restore()
+  }
+  ctx.restore()
+  lyrics(ctx, ink, t)
 }

@@ -1,9 +1,13 @@
 import './style.css'
 import { Soundtrack } from './engine/audio'
 import { FPS, clamp, pad, timecode } from './engine/math'
-import { Renderer, defaultFX, type Effects, type Scale } from './engine/renderer'
-import { scene } from './demo/scene'
-import { DURATION, wm } from './demo/timeline'
+import { Renderer, defaultFX, effectRanges, type EffectPatch, type Effects, type Scale } from './engine/renderer'
+import { Stage } from './demo/scene'
+import { DURATION } from './demo/timeline'
+import { themes, type ThemeName } from './engine/theme'
+import { checkDepth } from './engine/wm'
+import { lyricAt } from './engine/lyrics'
+import type { FloatingWindow } from './engine/floating'
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = document.querySelector('canvas')!
@@ -28,7 +32,11 @@ let anchor = 0
 let loadId = 0
 let scale: Scale = params.get('scale') === '2' ? 2 : 1
 let lastFFT: Uint8Array | undefined
-const renderer = new Renderer(canvas, scene, scale)
+const stage = new Stage()
+const renderer = new Renderer(canvas, stage.draw, scale)
+const themeInput = byId<HTMLSelectElement>('theme')
+const statusInput = byId<HTMLInputElement>('status')
+const depthInput = byId<HTMLSelectElement>('depth')
 
 function ruler() {
   const count = innerWidth < 550 ? 4 : innerWidth < 930 ? 8 : 16
@@ -112,8 +120,7 @@ function step(direction: number) {
   seekTo((Math.round(position * FPS) + direction) / FPS)
 }
 
-async function loadAudio(f: File) {
-  const request = ++loadId
+async function installAudio(f: File, request: number, initialTime: number) {
   pause()
   notice.hidden = true
   const track = await Soundtrack.decode(f)
@@ -125,7 +132,28 @@ async function loadAudio(f: File) {
   byId('filename').textContent = f.name
   byId('load').title = f.name + ' · Click to replace'
   ruler()
-  preview(0)
+  preview(initialTime < duration ? initialTime : 0)
+}
+
+function loadAudio(f: File) {
+  return installAudio(f, ++loadId, 0)
+}
+
+async function autoLoad(requestedTime: number) {
+  if (params.get('bgm') === '0') return
+  const request = ++loadId
+  try {
+    // Public files resolve relative to the Vite entry, including subdirectory builds.
+    const response = await fetch(new URL('bgm.mp3', document.baseURI), { cache: 'no-store' })
+    if (request !== loadId || response.status === 404 ||
+        response.headers.get('Content-Type')?.includes('text/html')) return
+    if (!response.ok) throw Error('BGM fetch failed')
+    const blob = await response.blob()
+    if (request !== loadId) return
+    await installAudio(new File([blob], 'bgm.mp3', { type: 'audio/mpeg' }), request, requestedTime)
+  } catch {
+    if (request === loadId) report('Unable to load bgm.mp3. Drop a local MP3 to replace it.')
+  }
 }
 
 function report(message: string) {
@@ -147,7 +175,41 @@ function setScale(next: Scale) {
   return draw(position, lastFFT)
 }
 
-function setEffects(patch: Partial<Effects>) {
+function setTheme(name: ThemeName) {
+  if (!Object.hasOwn(themes, name)) throw RangeError('Unknown theme: ' + name)
+  stage.theme = name
+  themeInput.value = name
+  const root = document.documentElement
+  const ink = themes[name]
+  if (name === 'sandbox') delete root.dataset.theme
+  else root.dataset.theme = name
+  for (const [key, value] of Object.entries({ mint: ink.mint, line: ink.line, panel: ink.title,
+    field: ink.pane, frost: ink.frost, dim: ink.dim, backdrop: ink.backdrop })) {
+    if (name === 'sandbox') root.style.removeProperty('--' + key)
+    else root.style.setProperty('--' + key, value)
+  }
+  draw(position, lastFFT)
+}
+
+function setStatusBadge(value: string) {
+  stage.status = Array.from(value.trim()).slice(0, 28).join('') || 'SANDBOX'
+  statusInput.value = stage.status
+  draw(position, lastFFT)
+}
+
+function setZoomDepth(depth: number | null) {
+  if (depth !== null) checkDepth(depth)
+  stage.depth = depth
+  depthInput.value = depth === null ? '' : String(depth)
+  draw(position, lastFFT)
+}
+
+function setFloatingWindows(items: readonly FloatingWindow[]) {
+  stage.floating.set(items)
+  draw(position, lastFFT)
+}
+
+function setEffects(patch: EffectPatch) {
   const state = renderer.setEffects(patch)
   for (const key of Object.keys(state) as (keyof Effects)[]) {
     byId<HTMLInputElement>(key).value = String(state[key])
@@ -158,13 +220,22 @@ function setEffects(patch: Partial<Effects>) {
 }
 
 function effectsPanel() {
+  for (const name of Object.keys(themes)) themeInput.add(new Option(name, name))
+  themeInput.onchange = () => setTheme(themeInput.value as ThemeName)
+  statusInput.oninput = () => {
+    stage.status = statusInput.value.trim() || 'SANDBOX'
+    draw(position, lastFFT)
+  }
+  statusInput.onchange = () => setStatusBadge(statusInput.value)
+  depthInput.onchange = () => setZoomDepth(depthInput.value === '' ? null : Number(depthInput.value))
   for (const key of Object.keys(defaultFX) as (keyof Effects)[]) {
     const label = document.createElement('label')
-    label.textContent = key[0].toUpperCase() + key.slice(1)
+    label.textContent = key === 'tilt3D' ? 'Tilt 3D (°)' : key === 'invertFlash' ? 'Invert flash'
+      : key[0].toUpperCase() + key.slice(1)
     const slider = document.createElement('input')
     slider.type = 'range'
-    slider.min = '0'
-    slider.max = key === 'shake' ? '40' : key === 'aberration' ? '8' : '1'
+    slider.min = String(effectRanges[key][0])
+    slider.max = String(effectRanges[key][1])
     slider.step = '0.01'
     slider.id = key
     slider.value = String(defaultFX[key])
@@ -175,7 +246,12 @@ function effectsPanel() {
     label.append(slider, out)
     byId('sliders').append(label)
   }
-  byId('reset').onclick = () => setEffects(defaultFX)
+  byId('reset').onclick = () => {
+    if (stage.theme !== 'sandbox') setTheme('sandbox')
+    if (stage.status !== 'SANDBOX') setStatusBadge('SANDBOX')
+    if (stage.depth !== null) setZoomDepth(null)
+    setEffects(defaultFX)
+  }
 }
 
 function togglePanel(open: boolean) {
@@ -217,6 +293,10 @@ function bind() {
   }
   window.onkeydown = event => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.target === statusInput || event.target instanceof HTMLSelectElement) {
+      if ((event.code === 'Enter' || event.code === 'Escape') && event.target instanceof HTMLElement) event.target.blur()
+      return
+    }
     if (event.code === 'KeyH') setHUD(Boolean(hud.hidden))
     if (event.code === 'Escape') setHUD(true)
     if (event.code === 'Space') {
@@ -234,7 +314,10 @@ function bind() {
 // Explicit render() never reads a preview track. Pass fftAt(t) to opt into it.
 const api = {
   canvas, setScale, setEffects, setHUD, loadAudio, seek: seekTo,
-  layoutAt: (t: number) => wm.at(t),
+  setTheme, setStatusBadge, setZoomDepth, setFloatingWindows, lyricAt,
+  get theme() { return stage.theme },
+  get statusBadge() { return stage.status },
+  layoutAt: (t: number) => stage.layoutAt(t),
   fftAt: (t: number) => audio?.fftAt(t),
   get time() { return position },
   get playing() { return playing },
@@ -260,8 +343,10 @@ async function init() {
   effectsPanel()
   ruler()
   bind()
-  if (params.has('t')) position = clamp(Number(params.get('t')) || 0, 0, duration)
+  const requestedTime = params.has('t') ? Math.max(0, Number(params.get('t')) || 0) : position
+  position = Math.min(requestedTime, duration)
   setScale(scale)
+  await autoLoad(requestedTime)
   window.pv = api
 }
 void init().catch(error => {

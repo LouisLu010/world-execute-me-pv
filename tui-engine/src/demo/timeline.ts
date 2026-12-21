@@ -15,11 +15,17 @@ export const wm = new TilingWM('code')
   .close(beat(19), 'inspect')
   .zoom(beat(20), 'torus')
   .zoom(beat(23), null)
-  .zoomOut(beat(24), true)
+  .zoomOut(beat(24), 1)
+  .zoomOut(beat(26), 2)
   .close(beat(28), 'terminal')
   .close(beat(28), 'spectrum')
   .zoomOut(beat(30), false)
   .close(beat(30), 'torus')
+  // Keep the diagnostic spectrum visible on full-length tracks after the demo ends.
+  .split(DURATION, 'code', 'torus', 'x', 0.452)
+  .split(DURATION, 'code', 'terminal', 'y', 0.665)
+  .split(DURATION, 'torus', 'spectrum', 'y', 0.665)
+  .focus(DURATION, 'code')
 
 // The renderer accepts linear bins from DC to 24 kHz, in normalized dB.
 export const BANDS = 64

@@ -25,7 +25,7 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage()
-  await page.goto(server.resolvedUrls.local[0] + '?hud=0&t=0&scale=' + scale)
+  await page.goto(server.resolvedUrls.local[0] + '?hud=0&t=0&scale=' + scale + (values.audio ? '&bgm=0' : ''))
   await page.waitForFunction(() => !!window.pv)
   if (values.audio) {
     // Use a separate input so the script can await decoding and catch failures.

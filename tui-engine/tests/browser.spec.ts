@@ -1,13 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { prng } from '../src/engine/math'
+import cues from '../src/data/lyrics.json' with { type: 'json' }
 
 const issues: string[] = []
 test.beforeEach(async ({ page }) => {
   issues.length = 0
   page.on('pageerror', e => issues.push(e.message))
   page.on('console', m => { if (['warning', 'error'].includes(m.type())) issues.push(m.text()) })
-  await page.goto('/')
+  await page.goto('/?bgm=0')
   await page.waitForFunction(() => !!window.pv)
   await expect(page).toHaveTitle('world.execute(me) / local-agent')
   await expect(page.locator('vite-error-overlay')).toHaveCount(0)
@@ -50,7 +51,7 @@ for (const scale of [1, 2]) {
     await page.keyboard.press('h')
     await expect(page.locator('#hud')).toBeVisible()
 
-    await page.goto('/?hud=0&scale=' + scale + '&t=6')
+    await page.goto('/?bgm=0&hud=0&scale=' + scale + '&t=6')
     await page.waitForFunction(() => !!window.pv)
     await expect(page.locator('#hud')).toBeHidden()
     const png = await page.evaluate(() => {
@@ -90,7 +91,7 @@ test('transport, actual timeline drag, panel layout and all FX controls', async 
   await expect(page.locator('#time')).toContainText('00:06:00')
   const before = await digest(page, 6, 'current')
   await page.locator('#effects').click()
-  for (const id of ['glow', 'vignette', 'aberration', 'shake', 'scanlines']) {
+  for (const id of ['glow', 'vignette', 'chromatic', 'shake', 'scanlines', 'invertFlash', 'tilt3D']) {
     await page.locator('#' + id).press('End')
     expect(await digest(page, 6, 'current')).not.toBe(before)
     await page.locator('#reset').click()
@@ -108,6 +109,12 @@ test('drop an actual MP3, decode, seek across a tone change and play', async ({ 
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5',
     '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=5', '-filter_complex',
     '[0:a][1:a]concat=n=2:v=0:a=1', '-c:a', 'libmp3lame', path])
+  await page.route('**/bgm.mp3', route => route.fulfill({ path, contentType: 'audio/mpeg' }))
+  await page.goto('/?t=6')
+  await page.waitForFunction(() => !!window.pv)
+  await expect(page.locator('#filename')).toHaveText('bgm.mp3')
+  const automatic = await digest(page, 6, 'current')
+  expect(automatic).toBe(await digest(page, 6, 'loaded'))
   await page.locator('canvas').drop({ files: path })
   await expect(page.locator('#filename')).toHaveText('tones.mp3')
   const result = await page.evaluate(() => {
@@ -123,6 +130,28 @@ test('drop an actual MP3, decode, seek across a tone change and play', async ({ 
   expect(Math.abs(result.peaks[0] - 440)).toBeLessThan(6)
   expect(Math.abs(result.peaks[1] - 1000)).toBeLessThan(6)
   const a = await digest(page, 6, 'preview')
+  expect(a).toBe(automatic)
+  const peakBars = await page.evaluate(() => {
+    const pv = window.pv
+    // Measure the rendered spectrum bars, not just the input array.
+    return [4.65, 6].map(t => {
+      const canvas = pv.seek(t)
+      const box = pv.layoutAt(t).windows.find(p => p.id === 'spectrum')!.bounds
+      const stride = (box.w - 124) / 64
+      const heights = Array.from({ length: 64 }, (_, i) => {
+        const x = Math.round(box.x + 96 + (i + 0.5) * stride)
+        const pixels = canvas.getContext('2d')!.getImageData(x, Math.round(box.y + 69), 1,
+          Math.floor(box.h - 125)).data
+        return pixels.filter((v, j) => j % 4 === 1 && v > 160).length
+      })
+      return heights.indexOf(Math.max(...heights))
+    })
+  })
+  console.log({ peakBars })
+  expect(peakBars[0]).toBeGreaterThanOrEqual(26)
+  expect(peakBars[0]).toBeLessThanOrEqual(28)
+  expect(peakBars[1]).toBeGreaterThanOrEqual(34)
+  expect(peakBars[1]).toBeLessThanOrEqual(36)
   await digest(page, 8, 'preview')
   await digest(page, 4.6, 'preview')
   expect(await digest(page, 6, 'preview')).toBe(a)
@@ -151,4 +180,105 @@ test('scale round trip and HUD visibility preserve the exact current frame', asy
     await expect(page.locator('#load')).toBeVisible()
     expect(await page.locator('#filename').evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
   }
+})
+
+test('lyrics follow half-open cues and remain outside nested shells and moving windows', async ({ page }) => {
+  const times = cues.flatMap(cue => [cue.time, cue.end, cue.time + 0.01]).reverse()
+  const indices = await page.evaluate(times => times.map(t => window.pv.lyricAt(t)?.index ?? -1), times)
+  expect(indices).toEqual(times.map(t => cues.findIndex(cue => cue.time <= t && t < cue.end)))
+  const strips = await page.evaluate(async () => {
+    const pv = window.pv
+    pv.setHUD(false)
+    pv.render(6)
+    const hashes = []
+    for (const depth of [0, 1, 2, 3]) {
+      pv.setZoomDepth(depth)
+      pv.setFloatingWindows(depth === 0 ? [] : [{ id: 'overlay', x: 300, y: 920, w: 970, h: 250 }])
+      const y = pv.layoutAt(6).lyricY + 20
+      const pixels = pv.canvas.getContext('2d')!.getImageData(0, y, 1920, 1080 - y).data
+      hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels))))
+    }
+    return hashes
+  })
+  for (const pixels of strips) expect(pixels).toEqual(strips[0])
+  await page.evaluate(() => {
+    const pv = window.pv
+    pv.setZoomDepth(null)
+    pv.setFloatingWindows([{ id: 'worker', start: 5, end: 8, x: 200, y: 300, w: 400, h: 200,
+      vx: 100, vy: -80, angle: 10, spin: 5, text: 'local process' }])
+  })
+  const state = await page.evaluate(() => [8, 6.5, 5, 4, 6.5].map(t => window.pv.layoutAt(t).floating))
+  expect(state[0]).toEqual([])
+  expect(state[3]).toEqual([])
+  expect(state[1][0]).toMatchObject({ x: 350, y: 180, angle: 17.5 })
+  expect(state[1]).toEqual(state[4])
+  const moving = await digest(page, 6.5)
+  await digest(page, 11)
+  expect(await digest(page, 6.5)).toBe(moving)
+  await page.evaluate(() => window.pv.setFloatingWindows([]))
+  expect(await digest(page, 6.5)).not.toBe(moving)
+})
+
+test('theme and badge controls, zero-effect bypass, inversion and perspective are reversible', async ({ page }) => {
+  const base = await digest(page, 6, 'current')
+  const colors = [base]
+  await page.locator('#effects').click()
+  for (const theme of ['holy', 'lonely', 'panic', 'outro']) {
+    await page.locator('#theme').selectOption(theme)
+    expect(await page.evaluate(() => window.pv.theme)).toBe(theme)
+    colors.push(await digest(page, 6, 'current'))
+  }
+  expect(new Set(colors).size).toBe(5)
+  await page.locator('#status').fill('FREE')
+  await page.locator('#status').press('Enter')
+  expect(await page.evaluate(() => window.pv.statusBadge)).toBe('FREE')
+  expect(await digest(page, 6, 'current')).not.toBe(colors[4])
+  await page.locator('#depth').selectOption('2')
+  expect(await page.evaluate(() => window.pv.layoutAt(6).layers.map(l => l.level))).toEqual([2, 1])
+  await page.locator('#reset').click()
+  expect(await digest(page, 6, 'current')).toBe(base)
+  const flash = await page.evaluate(() => {
+    const pv = window.pv
+    const pixel = () => Array.from(pv.canvas.getContext('2d')!.getImageData(400, 45, 1, 1).data)
+    const normal = pixel()
+    pv.setEffects({ invertFlash: 1 })
+    return [normal, pixel()]
+  })
+  for (const i of [0, 1, 2]) expect(flash[0][i] + flash[1][i]).toBe(255)
+  for (const scale of [1, 2] as const) {
+    await page.evaluate(scale => {
+      const pv = window.pv
+      pv.setScale(scale)
+      pv.setEffects({ shake: 3, chromatic: 2, invertFlash: 0.1, tilt3D: -24 })
+    }, scale)
+    const first = await digest(page, 13.5)
+    await digest(page, 4.08)
+    expect(await digest(page, 13.5)).toBe(first)
+    await page.evaluate(() => window.pv.setEffects({ tilt3D: 24 }))
+    expect(await digest(page, 13.5)).not.toBe(first)
+  }
+})
+
+test('the production entry uses the repository soundtrack for cues beyond the demo', async ({ page }) => {
+  const { existsSync } = await import('node:fs')
+  test.skip(!existsSync('public/bgm.mp3'), 'No local soundtrack')
+  await page.goto('/?t=149')
+  await page.waitForFunction(() => !!window.pv)
+  await expect(page.locator('#filename')).toHaveText('bgm.mp3')
+  const state = await page.evaluate(() => {
+    const p = window.pv
+    return { t: p.time, duration: p.duration, scene: p.lyricAt(p.time)?.scene,
+      spectrum: p.layoutAt(p.time).windows.some(w => w.id === 'spectrum' && w.opacity > 0.9),
+      bins: p.fftAt(p.time)?.length }
+  })
+  expect(state.bins).toBe(2048)
+  if (state.duration > 149) {
+    expect(state.t).toBe(149)
+    expect(state.scene).toBe(cues.find(c => c.time <= 149 && 149 < c.end)?.scene)
+    expect(state.spectrum).toBeTruthy()
+  }
+  const automatic = await digest(page, state.t, 'current')
+  await page.locator('canvas').drop({ files: 'public/bgm.mp3' })
+  if (state.t > 0) await page.waitForFunction(() => window.pv.time === 0)
+  expect(await digest(page, state.t, 'preview')).toBe(automatic)
 })

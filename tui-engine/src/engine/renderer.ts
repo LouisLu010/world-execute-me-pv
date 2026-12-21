@@ -2,9 +2,15 @@ import { type Context } from './grid'
 import { WIDTH, HEIGHT, FPS, clamp, prng } from './math'
 
 export const defaultFX = {
-  scanlines: 0.09, glow: 0.24, vignette: 0.20, aberration: 0.28, shake: 0,
+  scanlines: 0.09, glow: 0.24, vignette: 0.20, chromatic: 0.28, shake: 0,
+  invertFlash: 0, tilt3D: 0,
 }
 export type Effects = typeof defaultFX
+export type EffectPatch = Partial<Effects> & { aberration?: number }
+export const effectRanges: Record<keyof Effects, [number, number]> = {
+  scanlines: [0, 1], glow: [0, 1], vignette: [0, 1], chromatic: [0, 8],
+  shake: [0, 40], invertFlash: [0, 1], tilt3D: [-45, 45],
+}
 export type Scale = 1 | 2
 type Scene = (ctx: Context, t: number, fftData?: Uint8Array) => void
 
@@ -13,6 +19,27 @@ function surface(canvas = document.createElement('canvas')) {
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true })
   if (!ctx) throw Error('Canvas 2D unavailable')
   return ctx
+}
+
+// Pin-hole camera at 3 half-widths. A yawed plane has constant depth down
+// each destination column, so inverse-project its edges without triangle seams.
+function project(out: Context, scratch: Context, degrees: number) {
+  const { width: w, height: h } = out.canvas
+  const theta = degrees * Math.PI / 180
+  const c = Math.cos(theta), z = Math.sin(theta) / 3
+  const fit = 1 - Math.abs(z)
+  scratch.globalCompositeOperation = 'source-over'
+  scratch.drawImage(out.canvas, 0, 0)
+  out.fillStyle = '#020407'
+  out.fillRect(0, 0, w, h)
+  const sourceX = (u: number) => (1 + u / (fit * c - z * u)) * w / 2
+  for (let x = 0; x < w; x++) {
+    const u = (2 * x + 1) / w - 1
+    const left = sourceX(u - 1 / w), right = sourceX(u + 1 / w)
+    if (right <= 0 || left >= w) continue
+    const height = h * (fit - u * z / c)
+    out.drawImage(scratch.canvas, left, 0, right - left, h, x, (h - height) / 2, 1, height)
+  }
 }
 
 export class Renderer {
@@ -53,11 +80,11 @@ export class Renderer {
     this.vignette = v
   }
 
-  setEffects(patch: Partial<Effects>) {
+  setEffects(patch: EffectPatch) {
     for (const key of Object.keys(defaultFX) as (keyof Effects)[]) {
-      const value = patch[key]
+      const value = key === 'chromatic' ? patch.chromatic ?? patch.aberration : patch[key]
       if (value !== undefined && Number.isFinite(value)) {
-        this.fx[key] = clamp(value, 0, key === 'shake' ? 40 : key === 'aberration' ? 8 : 1)
+        this.fx[key] = clamp(value, ...effectRanges[key])
       }
     }
     return { ...this.fx }
@@ -79,7 +106,7 @@ export class Renderer {
     out.save()
     out.fillStyle = '#020908'
     out.fillRect(0, 0, w, h)
-    if (fx.aberration) {
+    if (fx.chromatic) {
       // Isolate complementary channels at full resolution, then displace them symmetrically.
       for (const side of [-1, 1]) {
         channel.globalCompositeOperation = 'source-over'
@@ -88,7 +115,7 @@ export class Renderer {
         channel.fillStyle = side === -1 ? '#ff0000' : '#00ffff'
         channel.fillRect(0, 0, w, h)
         out.globalCompositeOperation = side === -1 ? 'source-over' : 'lighter'
-        out.drawImage(channel.canvas, dx + side * fx.aberration * scale / 2, dy)
+        out.drawImage(channel.canvas, dx + side * fx.chromatic * scale / 2, dy)
       }
     } else out.drawImage(src.canvas, dx, dy)
 
@@ -112,6 +139,14 @@ export class Renderer {
     out.globalAlpha = fx.vignette
     out.fillStyle = this.vignette
     out.fillRect(0, 0, w, h)
+    out.globalAlpha = 1
+    if (fx.tilt3D) project(out, channel, fx.tilt3D)
+    if (fx.invertFlash) {
+      out.globalCompositeOperation = 'difference'
+      out.globalAlpha = fx.invertFlash
+      out.fillStyle = '#fff'
+      out.fillRect(0, 0, w, h)
+    }
     out.restore()
     return this.canvas
   }

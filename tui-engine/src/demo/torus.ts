@@ -1,4 +1,5 @@
-import { type Context, ink, text } from '../engine/grid'
+import { type Context, text } from '../engine/grid'
+import type { Palette } from '../engine/theme'
 import { clamp } from '../engine/math'
 
 // Orthographic rays, torus major radius 1. The signed distance travels along
@@ -23,7 +24,7 @@ function light(x: number, y: number, sin: number, cos: number, tube: number, spi
   return -1
 }
 
-function axes(ctx: Context, x: number, y: number, angle: number) {
+function axes(ctx: Context, ink: Palette, x: number, y: number, angle: number) {
   for (const [label, a, length] of [
     ['X', angle, 39], ['Y', -Math.PI / 2, 40], ['Z', angle + 2.51, 29],
   ] as const) {
@@ -45,14 +46,10 @@ function axes(ctx: Context, x: number, y: number, angle: number) {
 }
 
 const ramp = '.,:;!i~+*=x%#$@'
-const shades = Array.from({ length: 32 }, (_, i) => {
-  const a = i / 31
-  return `rgb(${Math.round(a ** 3 * 174)}, ${Math.round(133 + 122 * Math.min(1, a * 1.8))}, ${Math.round(66 + 182 * a)})`
-})
 
-export function torus(ctx: Context, w: number, h: number, t: number, bass: number) {
+export function torus(ctx: Context, ink: Palette, w: number, h: number, t: number, bass: number) {
   if (w < 150 || h < 115) return
-  ctx.fillStyle = '#345751'
+  ctx.fillStyle = ink.dot
   for (let y = 14; y < h; y += 16)
     for (let x = 14; x < w; x += 16) ctx.fillRect(x, y, 1.5, 1.5)
 
@@ -72,10 +69,11 @@ export function torus(ctx: Context, w: number, h: number, t: number, bass: numbe
       const a = light(x * c - y * s, x * s + y * c, sin, cos, tube, t * 3)
       if (a < 0) continue
       text(ctx, ramp[Math.round(a * (ramp.length - 1))], w / 2 + i * dx, h / 2 + j * dy,
-        16, shades[Math.round(a * 31)], a > 0.45, 'center')
+        16, ink.shades[Math.round(a * 31)], a > 0.45, 'center')
     }
   }
-  axes(ctx, 66, h - 42, 0.18 + Math.sin(t) * 0.14)
-  if (w > 520) text(ctx, `rot: x=${tilt.toFixed(2)}  y=${(t * 0.2).toFixed(2)}  z=${roll.toFixed(2)}`,
+  axes(ctx, ink, 66, h - 42, 0.18 + Math.sin(t) * 0.14)
+  if (w > 900) text(ctx, `rot: x=${tilt.toFixed(2)}  y=${(t * 0.2).toFixed(2)}  z=${roll.toFixed(2)}`,
     w - 22, h - 27, 18, ink.dim, false, 'right')
+  else if (w > 520) text(ctx, `rot: z=${roll.toFixed(2)}`, w - 22, h - 27, 18, ink.dim, false, 'right')
 }

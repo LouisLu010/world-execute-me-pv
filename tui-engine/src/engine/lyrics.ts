@@ -1,0 +1,28 @@
+import cues from '../data/lyrics.json'
+
+type Cue = Readonly<{ time: number; end: number; scene: number; text: string }>
+export function lyricTrack(lines: readonly Cue[]) {
+  let end = 0
+  const track = lines.map((line, i) => {
+    if (!Number.isFinite(line.time) || !Number.isFinite(line.end) ||
+        line.time < end || line.end <= line.time || typeof line.text !== 'string') {
+      throw Error('Invalid or overlapping lyric at index ' + i)
+    }
+    end = line.end
+    return Object.freeze({ ...line, index: i })
+  })
+  // Upper bound on start time. Silence in a gap is explicit, even after a backward seek.
+  return (t: number) => {
+    let lo = 0, hi = track.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (track[mid].time <= t) lo = mid + 1
+      else hi = mid
+    }
+    const line = track[lo - 1]
+    return line && t < line.end ? line : null
+  }
+}
+
+export const lyricAt = lyricTrack(cues)
+export const lyricCount = cues.length

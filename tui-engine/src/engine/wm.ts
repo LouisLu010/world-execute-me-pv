@@ -8,6 +8,42 @@ export type WindowPose = Pane & { id: string; active: boolean; focused: boolean 
 type Step = { t: number; delta: Rect; alpha: number }
 type Track = { id: string; start: Pane; steps: Step[]; born: number; closed: number }
 const GAP = 18
+export const LYRIC_Y = HEIGHT - 78
+export const LEVELS = [
+  { name: 'DOCKER  /  local-agent:latest', footer: 'container  0x67ffb1    |    bridge: none' },
+  { name: 'HYPERVISOR / SIMULATION', footer: 'guest  01    |    virtual machine' },
+  { name: 'HOST / PHYSICAL', footer: 'host  00    |    bare metal' },
+]
+const workspace = { x: 16, y: 78, w: WIDTH - 32, h: LYRIC_Y - 96 }
+
+export function checkDepth(depth: number) {
+  if (!Number.isInteger(depth) || depth < 0 || depth > LEVELS.length) throw RangeError('Invalid container depth')
+}
+
+// Reveal the innermost shell first. Every new parent moves all its children inward.
+function containers(progress: number[]) {
+  let inset = 0
+  const layers = []
+  for (let i = LEVELS.length - 1; i >= 0; i--) {
+    const opacity = clamp(progress[i])
+    if (opacity === 0) continue
+    const x = 22 + 66 * inset, y = 76 + 58 * inset
+    const bounds = { x, y, w: WIDTH - x * 2, h: LYRIC_Y - 16 - 58 * inset - y }
+    layers.push({ ...LEVELS[i], level: i + 1, bounds, opacity })
+    inset += opacity
+  }
+  return { layers, inset }
+}
+
+function insetTile(box: Rect, depth: number) {
+  const dx = depth * 66, dy = depth * 58
+  const sx = 1 - 2 * dx / (workspace.w + GAP), sy = 1 - 2 * dy / (workspace.h + GAP)
+  return {
+    x: workspace.x + dx + (box.x - workspace.x) * sx,
+    y: workspace.y + dy + (box.y - workspace.y) * sy,
+    w: (box.w + GAP) * sx - GAP, h: (box.h + GAP) * sy - GAP,
+  }
+}
 
 function layout(tree: Node, box: Rect, out: Map<string, Pane>) {
   if (typeof tree === 'string') {
@@ -37,10 +73,8 @@ function collapse(pane: Pane, axis?: Axis): Pane {
   return { ...pane, bounds, opacity: 0 }
 }
 
-function target(tree: Node, floats: Map<string, Rect>, zoom: string | null, outer: boolean) {
-  const box = outer
-    ? { x: 94, y: 142, w: WIDTH - 188, h: HEIGHT - 222 }
-    : { x: 16, y: 78, w: WIDTH - 32, h: HEIGHT - 96 }
+function target(tree: Node, floats: Map<string, Rect>, zoom: string | null) {
+  const box = workspace
   const panes = new Map<string, Pane>()
   layout(tree, box, panes)
   if (zoom) {
@@ -58,11 +92,11 @@ export class TilingWM {
   private tree: Node
   private floats = new Map<string, Rect>()
   private zoomed: string | null = null
-  private outer = false
+  private depth = 0
   private tracks: Track[] = []
   private active = new Map<string, Track>()
   private poses: Map<string, Pane>
-  private events: { t: number; outer: number; focus: string; zoom: string | null }[] = []
+  private events: { t: number; depth: number; focus: string; zoom: string | null }[] = []
   private axes = new Map<string, Axis>()
 
   constructor(first: string) {
@@ -116,14 +150,15 @@ export class TilingWM {
     return this.update(t, id ?? undefined)
   }
 
-  zoomOut(t: number, show: boolean) {
+  zoomOut(t: number, show: boolean | number) {
     this.check(t)
-    this.outer = show
+    checkDepth(Number(show))
+    this.depth = Number(show)
     return this.update(t)
   }
 
   private update(t: number, focus?: string, initial = false) {
-    const next = target(this.tree, this.floats, this.zoomed, this.outer)
+    const next = target(this.tree, this.floats, this.zoomed)
     for (const id of new Set([...this.poses.keys(), ...next.keys()])) {
       const old = this.poses.get(id)
       const pose = next.get(id)
@@ -146,18 +181,25 @@ export class TilingWM {
     }
     this.poses = next
     const selected = [...this.floats.keys()].at(-1) ?? this.zoomed ?? focus ?? next.keys().next().value!
-    this.events.push({ t, outer: Number(this.outer), focus: selected, zoom: this.zoomed })
+    this.events.push({ t, depth: this.depth, focus: selected, zoom: this.zoomed })
     return this
   }
 
-  at(t: number) {
-    let docker = 0, prev = 0, current = this.events[0]
+  at(t: number, depthOverride: number | null = null) {
+    if (depthOverride !== null) checkDepth(depthOverride)
+    const progress = LEVELS.map((_, i) => Number(i < (depthOverride ?? 0)))
+    let current = this.events[0]
     for (const e of this.events) {
       if (e.t > t) break
-      docker += (e.outer - prev) * spring(t - e.t)
-      prev = e.outer
+      if (depthOverride === null && e.depth !== current.depth) {
+        const k = spring(t - e.t)
+        for (let i = 0; i < progress.length; i++) {
+          progress[i] += (Number(i < e.depth) - Number(i < current.depth)) * k
+        }
+      }
       current = e
     }
+    const { layers, inset } = containers(progress)
     const windows: WindowPose[] = []
     for (const { id, born, closed, start, steps } of this.tracks) {
       if (t < born || t >= closed + 1.2) continue
@@ -173,11 +215,12 @@ export class TilingWM {
         bounds.h += step.delta.h * k
         alpha += step.alpha * k
       }
-      windows.push({ id, bounds, opacity: clamp(alpha), floating: start.floating,
+      windows.push({ id, bounds: start.floating || !inset ? bounds : insetTile(bounds, inset),
+        opacity: clamp(alpha), floating: start.floating,
         active: t < closed, focused: id === current.focus && t < closed })
     }
     const layer = (p: WindowPose) => p.floating ? 2 : Number(p.id === current.zoom)
     windows.sort((a, b) => layer(a) - layer(b))
-    return { windows, docker: clamp(docker), zoom: current.zoom }
+    return { windows, layers, docker: clamp(progress[0]), depth: depthOverride ?? current.depth, zoom: current.zoom }
   }
 }

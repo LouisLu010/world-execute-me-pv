@@ -1,4 +1,5 @@
-import { type Context, Grid, ink, text } from '../engine/grid'
+import { type Context, Grid, text } from '../engine/grid'
+import type { Palette } from '../engine/theme'
 import { pad } from '../engine/math'
 
 const source = `import { World } from './world'
@@ -24,7 +25,7 @@ const tail = `
 
 create()`
 
-function color(token: string) {
+function color(token: string, ink: Palette) {
   if (token.startsWith('//')) return ink.green
   if (/^(import|from|const|new|async|function|await|return)$/.test(token)) return ink.purple
   if (/^('|create)/.test(token)) return ink.cream
@@ -32,11 +33,11 @@ function color(token: string) {
   return ink.frost
 }
 
-export function editor(ctx: Context, w: number, h: number, t: number) {
-  const font = Math.min(25, Math.floor(w / 27))
+export function editor(ctx: Context, ink: Palette, w: number, h: number, t: number) {
+  const font = Math.min(25, Math.floor((w - 46) / (47 * 0.6)))
   if (font < 12) return
-  const leading = Math.min(34, Math.max(24, Math.floor((h - 32) / 15)))
-  const grid = new Grid(ctx, 30, 16, w - 46, h - 24, font, leading)
+  const leading = Math.min(34, Math.max(font + 3, Math.floor((h - 32) / 15)))
+  const grid = new Grid(ctx, 30, 16, w - 46, h - 24, font, leading, ink)
   const count = Math.floor(source.length * Math.min(1, t / 5.9))
   const lines = (source.slice(0, count) + tail.slice(0, Math.max(0, Math.floor((t - 6.8) * 20)))).split('\n')
   const scroll = Math.max(0, lines.length - grid.rows)
@@ -45,15 +46,15 @@ export function editor(ctx: Context, w: number, h: number, t: number) {
     grid.write(0, row, String(i + 1).padStart(3), ink.dim)
     let col = 6
     for (const token of lines[i].match(/\/\/.*|'[^']*'?|\w+|\s+|./g) ?? []) {
-      grid.write(col, row, token, color(token))
+      grid.write(col, row, token, color(token, ink))
       col += token.length
     }
     if (i === lines.length - 1 && (count < source.length || t % 1 < 0.65)) grid.cursor(col, row)
   }
 }
 
-export function terminal(ctx: Context, w: number, h: number, t: number) {
-  const grid = new Grid(ctx, 22, 14, w - 44, h - 20, Math.min(23, Math.floor(w / 35)), Math.min(39, (h - 26) / 5))
+export function terminal(ctx: Context, ink: Palette, w: number, h: number, t: number) {
+  const grid = new Grid(ctx, 22, 14, w - 44, h - 20, Math.min(23, Math.floor(w / 35)), Math.min(39, (h - 26) / 5), ink)
   const logs: [number, string][] = [
     [0, 'world.execute(me)'], [1, 'world initialized (seed: 0x67ffb1)'],
     [2, 'torus created (r=12, tube=4, seg=128)'], [4, 'timeline: 16.00s @ 120 BPM'],
@@ -77,16 +78,17 @@ export function terminal(ctx: Context, w: number, h: number, t: number) {
   })
 }
 
-export function spectrum(ctx: Context, w: number, h: number, bands: number[]) {
+export function spectrum(ctx: Context, ink: Palette, w: number, h: number, bands: number[]) {
   const x = 92, y = 20, width = w - 116, height = h - 72
   if (width < 200 || height < 35) return
   ctx.save()
   ctx.lineWidth = 1.3
   ctx.strokeStyle = ink.line
-  for (let k = 0; k <= 5; k++) {
-    const row = y + k * height / 5
-    text(ctx, -k * 12 + ' dB', x - 15, row, 18, ink.dim, false, 'right')
-    ctx.setLineDash(k === 5 ? [] : [2, 8])
+  const divisions = height >= 110 ? 5 : height >= 68 ? 3 : 2
+  for (let k = 0; k <= divisions; k++) {
+    const row = y + k * height / divisions
+    text(ctx, -k * (60 / divisions) + ' dB', x - 15, row, 18, ink.dim, false, 'right')
+    ctx.setLineDash(k === divisions ? [] : [2, 8])
     ctx.beginPath()
     ctx.moveTo(x, row)
     ctx.lineTo(x + width, row)
@@ -109,8 +111,8 @@ export function spectrum(ctx: Context, w: number, h: number, bands: number[]) {
   ctx.restore()
 }
 
-export function inspect(ctx: Context) {
-  const grid = new Grid(ctx, 42, 34, 700, 240, 25, 43)
+export function inspect(ctx: Context, ink: Palette) {
+  const grid = new Grid(ctx, 42, 34, 700, 240, 25, 43, ink)
   grid.write(0, 0, '$ agent inspect --local', ink.mint)
   grid.write(0, 2, 'namespace      docker / sandbox')
   grid.write(0, 3, 'renderer       canvas2d / fixed step')

@@ -73,8 +73,8 @@ u { color: var(--mint); text-underline-offset: 4px }
   background: #081816; border: 1px solid #608e80; box-shadow: 0 8px 30px #000a;
   width: min(25rem, 94vw); border-radius: 6px;
 }
-#panel > div:first-child, #sliders label { display: flex; align-items: center; justify-content: space-between; gap: 1em }
-#sliders label { margin-top: .8em; font-size: .9em }
+#panel > div:first-child, #panel label { display: flex; align-items: center; justify-content: space-between; gap: 1em }
+#panel label { margin-top: .8em; font-size: .9em }
 #sliders input { flex: 1; min-width: 2em }
 #sliders output { width: 3em; text-align: right; color: var(--mint) }
 #reset { color: var(--mint); font-size: .9em }
@@ -108,4 +108,22 @@ u { color: var(--mint); text-underline-offset: 4px }
   #load { padding: 0 .15em; font-size: .76rem }
   .resolution button { padding: 0 .4em }
   #ticks span { font-size: .8em }
+}
+
+#panel { max-height: min(80dvh, 100dvh - 12rem); overflow: auto; background: var(--panel, #081816) }
+#panel > label { margin-top: .55em }
+#panel :is(select, input[type=text]) {
+  background: var(--field, #06100f); border: 1px solid var(--line); color: var(--mint);
+  font: inherit; padding: .28em .45em; width: 60%; border-radius: 3px;
+}
+#panel input[type=text] { cursor: text }
+#sliders { border-top: 1px solid var(--line); margin-top: .9em }
+:root[data-theme] #hud { background: var(--field); border-color: var(--line) }
+:root[data-theme] { color: var(--frost); background: var(--backdrop) }
+:root[data-theme] #ticks span { color: var(--dim) }
+:root[data-theme] button:hover { background: var(--panel) }
+:root[data-theme] #play:hover { background: var(--mint) }
+:root[data-theme] #seek::-webkit-slider-thumb { box-shadow: 0 0 10px var(--mint) }
+@media (max-height: 480px) {
+  #panel { max-height: calc(100dvh - 9rem) }
 }
