@@ -8,6 +8,7 @@ import { themes, type ThemeName } from './engine/theme'
 import { checkDepth } from './engine/wm'
 import { lyricAt } from './engine/lyrics'
 import type { FloatingWindow } from './engine/floating'
+import { modes, views, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = document.querySelector('canvas')!
@@ -24,6 +25,7 @@ for (const svg of document.querySelectorAll('svg')) svg.setAttribute('viewBox', 
 let position = 6
 let duration = DURATION
 let playing = false
+let configured = false
 let handle = 0
 let audio: Soundtrack | undefined
 let device: AudioContext | undefined
@@ -37,6 +39,8 @@ const renderer = new Renderer(canvas, stage.draw, scale)
 const themeInput = byId<HTMLSelectElement>('theme')
 const statusInput = byId<HTMLInputElement>('status')
 const depthInput = byId<HTMLSelectElement>('depth')
+const modeInput = byId<HTMLSelectElement>('avatar-mode')
+const viewInput = byId<HTMLSelectElement>('avatar-view')
 
 function ruler() {
   const count = innerWidth < 550 ? 4 : innerWidth < 930 ? 8 : 16
@@ -52,6 +56,8 @@ function ruler() {
 }
 
 function draw(t: number, fft?: Uint8Array) {
+  // Apply all URL and HUD options before the first expensive 4K composition.
+  if (!configured) return canvas
   const result = renderer.render(t, fft)
   position = t
   lastFFT = fft?.slice()
@@ -219,7 +225,46 @@ function setEffects(patch: EffectPatch) {
   return state
 }
 
+function setAvatar(next: AvatarPreview | null) {
+  if (next && (!modes.includes(next.mode) || !views.includes(next.view))) {
+    throw RangeError('Invalid avatar mode or view')
+  }
+  if (next?.tintColor && !CSS.supports('color', next.tintColor)) throw RangeError('Invalid avatar tint')
+  stage.avatar = next ? { ...next } : null
+  modeInput.value = next?.mode ?? ''
+  viewInput.disabled = !next
+  if (next) viewInput.value = next.view
+  draw(position, lastFFT)
+}
+
+function avatarFromURL() {
+  const mode = params.get('mode') as AvatarMode | null
+  if (!mode) return null
+  const numeric = (key: string) => {
+    if (!params.has(key)) return undefined
+    const value = Number(params.get(key))
+    if (!Number.isFinite(value)) throw RangeError('Invalid ' + key + ' value')
+    return clamp(value)
+  }
+  const scanDirection = params.get('direction') ?? 'down'
+  if (scanDirection !== 'down' && scanDirection !== 'right') throw RangeError('Invalid scan direction')
+  const preview: AvatarPreview = {
+    mode, view: (params.get('view') ?? 'all3') as AvatarView,
+    scanProgress: numeric('scan'), assembleProgress: numeric('assemble'), glitch: numeric('glitch'),
+    scanDirection,
+    tintColor: params.get('tint') || undefined,
+  }
+  return preview
+}
+
 function effectsPanel() {
+  for (const mode of modes) modeInput.add(new Option(mode, mode))
+  for (const view of views) viewInput.add(new Option(view, view))
+  viewInput.value = 'all3'
+  viewInput.disabled = true
+  modeInput.onchange = viewInput.onchange = () => setAvatar(modeInput.value ? {
+    ...stage.avatar, mode: modeInput.value as AvatarMode, view: viewInput.value as AvatarView,
+  } : null)
   for (const name of Object.keys(themes)) themeInput.add(new Option(name, name))
   themeInput.onchange = () => setTheme(themeInput.value as ThemeName)
   statusInput.oninput = () => {
@@ -247,6 +292,7 @@ function effectsPanel() {
     byId('sliders').append(label)
   }
   byId('reset').onclick = () => {
+    if (stage.avatar) setAvatar(null)
     if (stage.theme !== 'sandbox') setTheme('sandbox')
     if (stage.status !== 'SANDBOX') setStatusBadge('SANDBOX')
     if (stage.depth !== null) setZoomDepth(null)
@@ -315,6 +361,8 @@ function bind() {
 const api = {
   canvas, setScale, setEffects, setHUD, loadAudio, seek: seekTo,
   setTheme, setStatusBadge, setZoomDepth, setFloatingWindows, lyricAt,
+  avatarRenderer: stage.avatarRenderer, setAvatar,
+  get avatar() { return stage.avatar ? { ...stage.avatar } : null },
   get theme() { return stage.theme },
   get statusBadge() { return stage.status },
   layoutAt: (t: number) => stage.layoutAt(t),
@@ -333,23 +381,37 @@ const api = {
 }
 
 declare global {
-  interface Window { pv: typeof api }
+  interface Window { pv: typeof api; __ready: boolean; __initError?: string }
 }
 
 async function init() {
+  window.__ready = false
   setHUD(params.get('hud') !== '0')
-  await Promise.all([400, 700].map(weight => document.fonts.load(weight + ' 24px "JetBrains Mono"')))
+  await Promise.all([
+    ...[400, 700].map(weight => document.fonts.load(weight + ' 24px "JetBrains Mono"')),
+    stage.avatarRenderer.load(new URL('gpt.png', document.baseURI).href),
+  ])
   await document.fonts.ready
   effectsPanel()
   ruler()
   bind()
   const requestedTime = params.has('t') ? Math.max(0, Number(params.get('t')) || 0) : position
   position = Math.min(requestedTime, duration)
+  const theme = params.get('theme') as ThemeName | null
+  if (theme) setTheme(theme)
+  if (params.has('status')) setStatusBadge(params.get('status')!)
+  if (params.has('tilt')) setEffects({ tilt3D: Number(params.get('tilt')) })
+  const avatar = avatarFromURL()
+  if (avatar) setAvatar(avatar)
+  configured = true
   setScale(scale)
   await autoLoad(requestedTime)
   window.pv = api
+  window.__ready = true
 }
 void init().catch(error => {
   console.error(error)
-  report('Initialization failed. Check the bundled fonts and Canvas 2D support.')
+  window.__initError = String(error)
+  notice.textContent = 'Initialization failed. ' + window.__initError
+  notice.hidden = false
 })

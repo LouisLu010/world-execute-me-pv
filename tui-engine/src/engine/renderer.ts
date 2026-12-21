@@ -1,4 +1,5 @@
 import { type Context } from './grid'
+import { LYRIC_Y } from './wm'
 import { WIDTH, HEIGHT, FPS, clamp, prng } from './math'
 
 export const defaultFX = {
@@ -21,15 +22,36 @@ function surface(canvas = document.createElement('canvas')) {
   return ctx
 }
 
+// Keep the split at LYRIC_Y even on a beat with both shake and perspective.
+// A vertical offset must not push part of the caption into the projected plane.
+function composite(out: Context, layer: HTMLCanvasElement, dx: number, dy: number, chromatic = 0) {
+  const { width: w, height: h } = out.canvas
+  if (!dx && !dy) {
+    out.drawImage(layer, chromatic, 0, w, h)
+    return
+  }
+  const desktop = h * LYRIC_Y / HEIGHT
+  const source = layer.height * LYRIC_Y / HEIGHT
+  out.save()
+  out.beginPath()
+  out.rect(0, 0, w, desktop)
+  out.clip()
+  out.drawImage(layer, 0, 0, layer.width, source, dx + chromatic, dy, w, desktop)
+  out.restore()
+  out.drawImage(layer, 0, source, layer.width, layer.height - source, chromatic, desktop, w, h - desktop)
+}
+
 // Pin-hole camera at 3 half-widths. A yawed plane has constant depth down
 // each destination column, so inverse-project its edges without triangle seams.
 function project(out: Context, scratch: Context, degrees: number) {
-  const { width: w, height: h } = out.canvas
+  const { width: w } = out.canvas
+  // The caption strip is already composited. Only reproject the desktop above it.
+  const h = Math.round(out.canvas.height * LYRIC_Y / HEIGHT)
   const theta = degrees * Math.PI / 180
   const c = Math.cos(theta), z = Math.sin(theta) / 3
   const fit = 1 - Math.abs(z)
   scratch.globalCompositeOperation = 'source-over'
-  scratch.drawImage(out.canvas, 0, 0)
+  scratch.drawImage(out.canvas, 0, 0, w, h, 0, 0, w, h)
   out.fillStyle = '#020407'
   out.fillRect(0, 0, w, h)
   const sourceX = (u: number) => (1 + u / (fit * c - z * u)) * w / 2
@@ -115,9 +137,9 @@ export class Renderer {
         channel.fillStyle = side === -1 ? '#ff0000' : '#00ffff'
         channel.fillRect(0, 0, w, h)
         out.globalCompositeOperation = side === -1 ? 'source-over' : 'lighter'
-        out.drawImage(channel.canvas, dx + side * fx.chromatic * scale / 2, dy)
+        composite(out, channel.canvas, dx, dy, side * fx.chromatic * scale / 2)
       }
-    } else out.drawImage(src.canvas, dx, dy)
+    } else composite(out, src.canvas, dx, dy)
 
     if (fx.glow) {
       bloom.drawImage(src.canvas, 0, 0, w / 4, h / 4)
@@ -129,7 +151,7 @@ export class Renderer {
       out.save()
       out.globalCompositeOperation = 'lighter'
       out.globalAlpha = fx.glow
-      out.drawImage(blur.canvas, dx, dy, w, h)
+      composite(out, blur.canvas, dx, dy)
       out.restore()
     }
     out.globalCompositeOperation = 'source-over'

@@ -20,6 +20,57 @@ npm run dev
 - 将本地 MP3 拖入页面，或点击 browse。音频只在浏览器内解码，加载后回到零秒，时间轴长度随音频变化。启动时自动解码 `public/bgm.mp3`（如存在），按播放键后才出声。拖入音频优先于自动加载。使用 `/?bgm=0` 跳过自动加载。播放长音轨时，16 秒演示结束后恢复四窗，方便继续检查歌词和频谱，节拍事件不自动跟随歌曲 BPM。
 - 未加载音频时展示有种子的节拍频谱。加载后将音频解码到 48 kHz，按声道平均，以当前采样点为中心取 4096 点 Hann 窗，边界补零，实时计算 2048 个线性频点。频谱面板按对数频带取峰值，低频也会调制甜甜圈管径。
 
+## 白龙娘角色预览
+
+打开 **FX → Avatar**，在 `blueprint`、`braille`、`glitchRed`、`particles` 之间切换。`View` 选择视角，`Theme` 选择色板。点击画布收起面板，拖动时间轴检查任意帧。角色模式单独放大 02 窗格，保留顶栏、歌词和后期，暂时隐藏其他窗格。选择 `Demo` 或调用 `pv.setAvatar(null)` 恢复原布局。
+
+在 Vite 地址后附加以下路径即可预览 4K。需要隐藏调试控件时加 `&hud=0`。
+
+| 预览 | 路径 |
+| --- | --- |
+| 薄荷青三视图与四条引线 | `/?mode=blueprint&view=all3&scale=2&t=6` |
+| 正面脸部、发饰与上半身 | `/?mode=braille&view=portrait&theme=sandbox&scale=2&t=6` |
+| 侧面横向扫描 | `/?mode=blueprint&view=side&direction=right&scale=2&t=2.8` |
+| 血红背面撕裂与透视 | `/?mode=glitchRed&view=back&theme=panic&status=PANIC&glitch=0.72&tilt=-24&scale=2&t=6` |
+| 正面粒子聚合 | `/?mode=particles&view=front&scale=2&t=2.9` |
+
+- `mode` 省略时显示原 Demo，启用角色时默认 `view=all3`。色板与顶栏文案保持独立。`tint` 可覆盖角色颜色，十六进制的 `#` 在 URL 中写成 `%23`。
+- 蓝图默认在前 4 秒由上至下扫描，`direction=right` 改为从左向右。`scan=0.7` 可锁定进度。0 时角色还未显现，1 时显示完整线稿和引线。
+- 盲文使用 U+2800–U+28FF 的 2×4 点位，按灰度和梯度编码后用固定点阵字形绘制，不依赖系统盲文字体。音轨低频驱动呼吸辉光。故障模式以红黑为基底，`glitch` 默认 0.55，设为 0 可查看静止底图。低频重拍会加大通道偏移。
+- 粒子动画每 10 秒循环。0–0.5 秒为字符雨，0.5–4 秒聚合，4–7.5 秒保持成形，7.5–10 秒向上飘散。`assemble=1` 可固定成形状态。显式进度参数范围均为 0–1。
+- `window.__ready` 在字体、角色预处理、首帧和可选音轨加载流程完成后变为 `true`。图片缺失或解码失败时保持 `false`，错误写入 `window.__initError`，导出脚本会中止。自动加载音轨失败仍可预览，使用演示频谱。
+
+### 在分镜中调用
+
+`window.pv.avatarRenderer` 已预处理完成并跟随当前主题，无需再次加载。下例在浏览器控制台即可运行。
+
+```js
+const pv = window.pv
+pv.setTheme('sandbox')
+pv.setScale(2)
+pv.setAvatar({ view: 'portrait', mode: 'braille' })
+pv.renderFrame(360, pv.fftAt(6))
+```
+
+自建场景可复用同一实例，也可在场景初始化阶段创建独立实例。每帧传入目标矩形和时间，坐标服从当前 Canvas 变换，矩形之外保留透明。以下示例在应用的 TypeScript 模块内使用。
+
+```ts
+import { AvatarRenderer } from './engine/AvatarRenderer'
+
+const avatarRenderer = new AvatarRenderer(() => window.pv.theme)
+await avatarRenderer.load('/gpt.png')
+function drawAvatar(ctx: CanvasRenderingContext2D, t: number, audioEnergy: number) {
+  avatarRenderer.draw(ctx, { x: 80, y: 130, w: 1760, h: 840 }, {
+    view: 'all3', mode: 'blueprint', t, audioEnergy,
+    scanDirection: 'down', scanProgress: Math.min(1, t / 4),
+  })
+}
+```
+
+`draw` 的 `t` 用秒，`audioEnergy` 取 0–1。可选字段有 `tintColor`（CSS 颜色）、`glitch`、`scanDirection`、`scanProgress`、`assembleProgress`。直接调用时默认扫描、聚合均已完成，故障强度 0.5。自动进度由预览层提供。`pv.setAvatar({...})` 接收同一组选项，时间和能量由引擎从 `t`、FFT 生成。
+
+`public/gpt.png` 只在解码时绘制一次到离屏画布。预处理从横向三等分线开始，若切线穿过轮廓则移到邻近白色间隙。每个视图仅从四边沿四连通区域泛洪，候选背景须亮度大于 240 且 RGB 最大通道差不超过 14，透明背景也可识别。特写继承正面保护掩码，避免截断衣服后从切口去白。缓存灰度、前景、Sobel 和每视图 3000 个带深度的目标点。用 `pv.avatarRenderer.describe('front')` 检查裁切框和目标数量。特写比例和标注锚点按当前设定图校准，更换构图时需相应调整。
+
 ## 歌词与主题
 
 `src/data/lyrics.json` 使用按时间升序排列的 JSON 数组，单位为秒。保留原有的 `time`、`end`、`scene`、`text` 字段。下方为格式示例，修改后需重新构建离线导出版本。
@@ -31,7 +82,7 @@ npm run dev
 ]
 ```
 
-`pv.lyricAt(t)` 返回匹配 `time <= t < end` 的句子和从零开始的 `index`。未命中任何条目的时间间隙返回 `null`，字幕栏保留，旧句清空。有时间标记的间奏说明照常显示。加载时拒绝逆序、重叠或空时段。歌词栏占画布底部 78 个逻辑像素，文字和句内进度由 `t` 直接决定。所有平铺窗、外层容器、自由浮窗都在它上方裁切。隐藏 HUD 时字幕仍在，整屏后期会作用于含字幕的最终画面。
+`pv.lyricAt(t)` 返回匹配 `time <= t < end` 的句子和从零开始的 `index`。未命中任何条目的时间间隙返回 `null`，字幕栏保留，旧句清空。有时间标记的间奏说明照常显示。加载时拒绝逆序、重叠或空时段。歌词栏占画布底部 78 个逻辑像素，文字和句内进度由 `t` 直接决定。所有平铺窗、外层容器、自由浮窗都在它上方裁切。隐藏 HUD 时字幕仍在。透视和屏震只移动歌词上方的桌面，字幕仍参与扫描线、色散、辉光、暗角与反色合成。
 
 在 FX 面板选择主题、修改状态、固定容器层数，或调用下列接口。主题和徽章独立设置，切换主题保留当前文案。设置会持续生效，编排分镜时请从目标时间计算对应参数，避免依赖前一帧的设置。
 
@@ -69,14 +120,22 @@ ffmpeg -framerate 60 -i frames/4k/%06d.png -c:v libx264 -crf 16 -pix_fmt yuv420p
 
 `--scale 1` 为 1080p。先用 `--start 360 --count 3 --out frames/check` 测试第 6 秒的三帧。帧号从零开始，时间取 `n / 60`，第 0 到 959 帧覆盖半开区间 `[0,16)`。脚本不会覆盖已存在的 PNG，请给不同批次选择独立目录。完整 4K 序列需要数 GB 磁盘空间。预览可能跳帧，离线脚本会等待每张 PNG 写完。
 
+角色预览使用同名命令行参数。下面分别输出第 360 帧三视图、特写和背面故障画面。命令行中的颜色要加引号，如 `--tint '#b4edff'`。还可传 `--scan 0.75 --direction right` 或 `--assemble 1`。
+
+```sh
+npm run frames -- --mode blueprint --view all3 --theme sandbox --scale 2 --start 360 --count 1 --out frames/sheet
+npm run frames -- --mode braille --view portrait --scale 2 --start 360 --count 1 --out frames/face
+npm run frames -- --mode glitchRed --view back --theme panic --status PANIC --glitch 0.72 --tilt=-24 --scale 2 --start 360 --count 1 --out frames/red
+```
+
 脚本会自动读取构建时存在的 `public/bgm.mp3`。Vite 会将 public 目录内容复制到 dist，请勿公开含未授权音频的构建。可用 `--audio "/path/to/local.mp3"` 指定优先使用的音频。该参数只影响画面。合成带声音的视频时，另给 FFmpeg 传入有使用权的音轨。
 
 ## 浏览器 API
 
-脚本等待 `window.pv` 出现后即可调用，此时字体、首帧和可选的自动音频加载流程都已就绪。调用 `render`、`renderFrame` 或 `seek` 会暂停预览。返回值是同一张 Canvas，下次绘制前请读取或保存当前帧。
+脚本等到 `window.__ready === true` 即可调用。调用 `render`、`renderFrame` 或 `seek` 会暂停预览。返回值是同一张 Canvas，下次绘制前请读取或保存当前帧。
 
 ```ts
-// 在浏览器内执行。Playwright 可先 await page.waitForFunction(() => !!window.pv)
+// 在浏览器内执行。Playwright 可先 await page.waitForFunction(() => window.__ready || window.__initError)，并检查错误
 const pv = window.pv
 pv.setHUD(false)
 pv.setScale(2)
@@ -106,11 +165,14 @@ tui-engine/
 ├── package.json / package-lock.json / tsconfig.json
 ├── playwright.config.ts
 ├── scripts/frames.mjs
-├── public/               bgm.mp3 自动加载，gpt.png 尚未接入
+├── public/               bgm.mp3 可选音轨，gpt.png 角色设定图
 ├── src/
 │   ├── main.ts / style.css
 │   ├── data/lyrics.json  歌词时间区间
 │   ├── engine/
+│   │   ├── AvatarRenderer.ts  角色绘制、扫描、撕裂和粒子投影
+│   │   ├── avatarSource.ts    裁切、去底、梯度、目标点采样
+│   │   ├── avatarRaster.ts    线稿、盲文与通道图层
 │   │   ├── renderer.ts   画布、分辨率、后期合成
 │   │   ├── grid.ts       字符网格和文本
 │   │   ├── wm.ts         BSP 树和弹簧轨道
@@ -120,11 +182,13 @@ tui-engine/
 │   │   ├── audio.ts      PCM 解码、FFT
 │   │   └── math.ts       帧率、时码、PRNG、解析弹簧
 │   └── demo/
+│       ├── avatarPreview.ts   02 号窗格角色预览
 │       ├── timeline.ts   时间事件和频带
 │       ├── scene.ts      状态栏、边框、窗口合成
 │       ├── panes.ts      代码打字、日志、频谱、浮窗
 │       └── torus.ts      三维圆环距离场、法线光照、ASCII 映射
 └── tests/
+    ├── avatar.spec.ts
     ├── browser.spec.ts
     └── wm.spec.ts
 ```
@@ -153,5 +217,7 @@ const layout = wm.at(4.075)
 `npm test` 先构建，再从本地生产预览地址运行 Playwright，并执行 BSP 单测。需要 Chromium、FFmpeg 和 libmp3lame。音频测试即时生成 10 秒双频 MP3，模拟自动加载地址并通过文件拖放加载，比较两条路径的输出帧和频谱柱峰值，临时文件在已忽略的测试目录中。若存在 `public/bgm.mp3`，还会用生产入口实际加载并再次拖入该文件，比较同一时刻的像素。
 
 两种尺寸各取 10 个时间点，覆盖弹簧过渡、浮窗、全屏、Docker 框和关窗。测试比较顺序、打乱顺序和反向渲染的完整 RGBA SHA-256，检查重载、HUD 隐藏、PNG 尺寸、频谱输入变化、FX 开关、播放和时间轴操作。另检查五套主题、状态徽章、反色像素、双向透视、歌词边界、三层嵌套和自由浮窗。控制台出现应用错误或警告会让测试失败。
+
+角色测试读取仓库的 1536×1024 设定图，检查白衣和发丝保留、裁切、盲文位序、加载失败及图层裁剪。通过生产入口的 FX 控件遍历 4 种模式、5 个视角和 sandbox / panic 两种主题的 40 组 4K 画面，另比较切换模式后乱序与反向采样的完整帧，检查 1080p 和 4K 下字幕栏不受透视和屏震位移影响。
 
 像素一致性的前提是相同的浏览器版本、字体、渲染环境、代码、分辨率、后期参数、时间与 FFT 输入。建议离线批次固定 Chromium 版本和依赖锁文件。中文优先使用系统的 Noto Sans Mono CJK SC 或微软雅黑。不同系统的字体光栅化、Canvas 滤镜和音频解码可能有差异。60 fps 是采样和编码规格，实际预览速度取决于设备。

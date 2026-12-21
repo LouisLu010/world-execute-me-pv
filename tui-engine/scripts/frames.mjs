@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { chromium } from '@playwright/test'
 import { preview } from 'vite'
 
+const previewOptions = ['mode', 'view', 'theme', 'status', 'scan', 'direction', 'assemble', 'glitch', 'tint', 'tilt']
 const { values } = parseArgs({
   options: {
     start: { type: 'string', default: '0' },
@@ -11,6 +12,7 @@ const { values } = parseArgs({
     scale: { type: 'string', default: '2' },
     out: { type: 'string', default: 'frames' },
     audio: { type: 'string' },
+    ...Object.fromEntries(previewOptions.map(name => [name, { type: 'string' }])),
   },
 })
 const start = Number(values.start), count = Number(values.count), scale = Number(values.scale)
@@ -25,8 +27,16 @@ let browser
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage()
-  await page.goto(server.resolvedUrls.local[0] + '?hud=0&t=0&scale=' + scale + (values.audio ? '&bgm=0' : ''))
-  await page.waitForFunction(() => !!window.pv)
+  const url = new URL(server.resolvedUrls.local[0])
+  url.search = new URLSearchParams({ hud: '0', t: '0', scale: String(scale) })
+  if (values.audio) url.searchParams.set('bgm', '0')
+  for (const key of previewOptions) {
+    if (values[key] !== undefined) url.searchParams.set(key, values[key])
+  }
+  await page.goto(url.href)
+  await page.waitForFunction(() => window.__ready || window.__initError)
+  const initError = await page.evaluate(() => window.__initError)
+  if (initError) throw Error(initError)
   if (values.audio) {
     // Use a separate input so the script can await decoding and catch failures.
     const input = await page.evaluateHandle(() => {

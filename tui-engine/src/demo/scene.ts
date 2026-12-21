@@ -7,12 +7,16 @@ import { LYRIC_Y } from '../engine/wm'
 import { lyricAt, lyricCount } from '../engine/lyrics'
 import { themes, type ThemeName, type Palette } from '../engine/theme'
 import { FloatingLayer } from '../engine/floating'
+import { AvatarRenderer, type AvatarPreview } from '../engine/AvatarRenderer'
+import { previewAvatar } from './avatarPreview'
 
 export class Stage {
   theme: ThemeName = 'sandbox'
   status = 'SANDBOX'
   depth: number | null = null
   readonly floating = new FloatingLayer()
+  readonly avatarRenderer = new AvatarRenderer(() => this.theme)
+  avatar: AvatarPreview | null = null
 
   layoutAt(t: number) {
     return { ...wm.at(t, this.depth), floating: this.floating.at(t), lyricY: LYRIC_Y }
@@ -122,6 +126,18 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
   ctx.fillStyle = ink.backdrop
   ctx.fillRect(0, 0, WIDTH, HEIGHT)
   header(ctx, ink, t, stage.status)
+  const bands = bandsAt(t, fft)
+  const energy = Math.max(...bands.slice(0, 12))
+  if (stage.avatar) {
+    const w = WIDTH - 32, h = LYRIC_Y - 96
+    ctx.save()
+    ctx.translate(16, 78)
+    frame(ctx, ink, ['02  avatar.renderer', stage.avatar.mode.toUpperCase(), titles.torus[2]], w, h, true)
+    previewAvatar(ctx, stage.avatarRenderer, stage.avatar, { x: 4, y: 49, w: w - 8, h: h - 53 }, ink, t, energy)
+    ctx.restore()
+    lyrics(ctx, ink, t)
+    return
+  }
   const layout = stage.layoutAt(t)
   // Clip the desktop, including all overlays, above the permanent caption rail.
   ctx.save()
@@ -142,7 +158,6 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
     text(ctx, shell.footer, x + w - 26, y + h - 28, 21, accent, false, 'right')
     ctx.restore()
   }
-  const bands = bandsAt(t, fft)
   for (const p of layout.windows) {
     const { x, y, w, h } = p.bounds
     if (w < 10 || h < 10 || p.opacity < 0.001) continue
@@ -165,7 +180,7 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
       const width = w - 8, height = h - 53
       switch (p.id) {
         case 'code': editor(ctx, ink, width, height, t); break
-        case 'torus': torus(ctx, ink, width, height, t, Math.max(...bands.slice(0, 12))); break
+        case 'torus': torus(ctx, ink, width, height, t, energy); break
         case 'terminal': terminal(ctx, ink, width, height, t); break
         case 'spectrum': spectrum(ctx, ink, width, height, bands); break
         case 'inspect': inspect(ctx, ink); break
