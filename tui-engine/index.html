@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#030b0b" />
+    <link rel="icon" href="data:," />
+    <title>world.execute(me) / local-agent</title>
+  </head>
+  <body>
+    <main>
+      <section id="stage" aria-label="PV preview">
+        <canvas width="1920" height="1080" aria-label="Local coding agent animation"></canvas>
+      </section>
+      <footer id="hud">
+        <div class="timeline">
+          <div id="ticks" aria-hidden="true"></div>
+          <input id="seek" type="range" min="0" max="16" step="any" value="6" aria-label="Timeline" />
+        </div>
+        <div class="controls">
+          <div class="transport">
+            <button id="prev" title="Previous frame (←)" aria-label="Previous frame"><svg><path d="M5 5v14M19 5 8 12l11 7Z"/></svg></button>
+            <button id="play" title="Play (Space)" aria-label="Play">
+              <svg class="play"><path d="M6 3v18l15-9Z"/></svg>
+              <svg class="pause"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+            </button>
+            <button id="next" title="Next frame (→)" aria-label="Next frame"><svg><path d="M19 5v14M5 5l11 7-11 7Z"/></svg></button>
+          </div>
+          <output id="time">00:06:00 / 00:16:00</output>
+          <button id="load" title="Load local audio">
+            <svg><path d="M8 18V6l12-3v12M8 7l12-3"/><ellipse cx="5" cy="18" rx="3" ry="2.2"/><ellipse cx="17" cy="15" rx="3" ry="2.2"/></svg>
+            <span id="filename"><span class="wide">Drop audio or </span><u>browse</u></span>
+          </button>
+          <input type="file" id="file" accept="audio/*,.mp3" hidden />
+          <div class="resolution" role="group" aria-label="Canvas resolution">
+            <button id="hd" aria-pressed="true">1080p</button><button id="uhd" aria-pressed="false">4K</button>
+          </div>
+          <button id="effects" aria-controls="panel" aria-expanded="false" title="Effects">
+            <svg><path d="M2 5h5m4 0h11M2 12h12m4 0h4M2 19h4m4 0h12"/><circle cx="9" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="19" r="2"/></svg>FX
+          </button>
+          <button id="hide" title="Hide HUD (H). Press H or tap the canvas to restore" aria-label="Hide HUD">
+            <svg><path d="M3 3l18 18M10 5c5-1 9 2 12 7a19 19 0 0 1-3 4M6 6c-2 1-3 3-5 6 4 6 9 9 16 6M9 9a4 4 0 0 0 6 6"/></svg><span class="wide">HIDE HUD</span>
+          </button>
+        </div>
+        <section id="panel" hidden aria-label="Post-processing effects">
+          <div>Post FX <button id="reset">Reset</button></div>
+          <div id="sliders"></div>
+        </section>
+      </footer>
+    </main>
+    <div id="drop" hidden>Drop local audio</div>
+    <div id="notice" hidden role="alert"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

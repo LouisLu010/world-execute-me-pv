@@ -1,0 +1,23 @@
+{
+  "name": "world-execute-tui-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^22.12.0 || >=24" },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build --base=./",
+    "preview": "vite preview",
+    "test": "playwright test",
+    "frames": "node scripts/frames.mjs"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "5.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}
