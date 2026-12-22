@@ -68,7 +68,7 @@ for (const scale of [1, 2]) {
 }
 
 test('transport, actual timeline drag, panel layout and all FX controls', async ({ page }) => {
-  const states = await page.evaluate(() => [1, 3.5, 6, 8.8, 9.99, 11, 13.4, 14.8, 16].map(t => {
+  const states = await page.evaluate(() => [1, 3.5, 6, 8.8, 9.99, 11, 13.4, 14.8, 16, 23, 29.6].map(t => {
     const pv = window.pv
     pv.seek(t)
     const { windows, docker, zoom } = pv.layoutAt(t)
@@ -76,15 +76,16 @@ test('transport, actual timeline drag, panel layout and all FX controls', async 
     return [ids, docker, zoom]
   }))
   console.log(JSON.stringify(states))
-  expect(states.map(s => (s[0] as string[]).length)).toEqual([1, 2, 4, 5, 4, 1, 4, 2, 1])
-  expect(states[5][2]).toBe('torus')
-  expect(states[6][1]).toBe(1)
+  expect(states.map(s => (s[0] as string[]).length)).toEqual([1, 1, 2, 3, 3, 3, 3, 4, 4, 4, 1])
+  expect(states[7][0]).toEqual(['metrics', 'equalizer', 'terrain', 'portrait'])
+  expect(states.every(s => s[1] === 0 && s[2] === null)).toBe(true)
   const box = (await page.locator('#seek').boundingBox())!
   await page.mouse.move(box.x + box.width - 6, box.y + 18)
   await page.mouse.down()
-  await page.mouse.move(box.x + 6 + (box.width - 12) * 0.375, box.y + 18, { steps: 4 })
+  await page.mouse.move(box.x + 6 + (box.width - 12) * (6 / 29.6), box.y + 18, { steps: 4 })
   await page.mouse.up()
   expect(await page.evaluate(() => window.pv.time)).toBeCloseTo(6, 1)
+  await page.evaluate(() => window.pv.seek(6))
   await page.getByLabel('Next frame').click()
   await expect(page.locator('#time')).toContainText('00:06:01')
   await page.getByLabel('Previous frame').click()
@@ -106,7 +107,7 @@ test('transport, actual timeline drag, panel layout and all FX controls', async 
 
 test('drop an actual MP3, decode, seek across a tone change and play', async ({ page }, testInfo) => {
   const path = testInfo.outputPath('tones.mp3')
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5',
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=17',
     '-f', 'lavfi', '-i', 'sine=frequency=1000:duration=5', '-filter_complex',
     '[0:a][1:a]concat=n=2:v=0:a=1', '-c:a', 'libmp3lame', path])
   await page.route('**/bgm.mp3', route => route.fulfill({ path, contentType: 'audio/mpeg' }))
@@ -119,14 +120,14 @@ test('drop an actual MP3, decode, seek across a tone change and play', async ({ 
   await expect(page.locator('#filename')).toHaveText('tones.mp3')
   const result = await page.evaluate(() => {
     const { duration, fftAt } = window.pv
-    const peaks = [4.6, 6].map(t => {
+    const peaks = [16, 19].map(t => {
       const bins = fftAt(t)!
       return bins.indexOf(Math.max(...bins)) * 48000 / 4096
     })
     return { duration, peaks }
   })
   console.log(result)
-  expect(result.duration).toBeCloseTo(10, 1)
+  expect(result.duration).toBeCloseTo(22, 1)
   expect(Math.abs(result.peaks[0] - 440)).toBeLessThan(6)
   expect(Math.abs(result.peaks[1] - 1000)).toBeLessThan(6)
   const a = await digest(page, 6, 'preview')
@@ -134,24 +135,21 @@ test('drop an actual MP3, decode, seek across a tone change and play', async ({ 
   const peakBars = await page.evaluate(() => {
     const pv = window.pv
     // Measure the rendered spectrum bars, not just the input array.
-    return [4.65, 6].map(t => {
+    return [16, 19].map(t => {
       const canvas = pv.seek(t)
-      const box = pv.layoutAt(t).windows.find(p => p.id === 'spectrum')!.bounds
-      const stride = (box.w - 124) / 64
-      const heights = Array.from({ length: 64 }, (_, i) => {
-        const x = Math.round(box.x + 96 + (i + 0.5) * stride)
-        const pixels = canvas.getContext('2d')!.getImageData(x, Math.round(box.y + 69), 1,
-          Math.floor(box.h - 125)).data
+      const box = pv.layoutAt(t).windows.find(p => p.id === 'equalizer')!.bounds
+      const stride = (Math.round(box.w - 8) - 78) / 32
+      const heights = Array.from({ length: 32 }, (_, i) => {
+        const x = Math.round(box.x) + 59 + Math.round((i + 0.5) * stride)
+        const pixels = canvas.getContext('2d')!.getImageData(x - 4, Math.round(box.y + 72), 9,
+          Math.floor(box.h - 112)).data
         return pixels.filter((v, j) => j % 4 === 1 && v > 160).length
       })
       return heights.indexOf(Math.max(...heights))
     })
   })
   console.log({ peakBars })
-  expect(peakBars[0]).toBeGreaterThanOrEqual(26)
-  expect(peakBars[0]).toBeLessThanOrEqual(28)
-  expect(peakBars[1]).toBeGreaterThanOrEqual(34)
-  expect(peakBars[1]).toBeLessThanOrEqual(36)
+  expect(peakBars).toEqual([13, 17])
   await digest(page, 8, 'preview')
   await digest(page, 4.6, 'preview')
   expect(await digest(page, 6, 'preview')).toBe(a)
@@ -259,7 +257,7 @@ test('theme and badge controls, zero-effect bypass, inversion and perspective ar
   }
 })
 
-test('the production entry uses the repository soundtrack for cues beyond the demo', async ({ page }) => {
+test('the production entry uses the repository soundtrack for cues beyond the first act without looping', async ({ page }) => {
   const { existsSync } = await import('node:fs')
   test.skip(!existsSync('public/bgm.mp3'), 'No local soundtrack')
   await page.goto('/?t=149')
@@ -268,14 +266,14 @@ test('the production entry uses the repository soundtrack for cues beyond the de
   const state = await page.evaluate(() => {
     const p = window.pv
     return { t: p.time, duration: p.duration, scene: p.lyricAt(p.time)?.scene,
-      spectrum: p.layoutAt(p.time).windows.some(w => w.id === 'spectrum' && w.opacity > 0.9),
+      windows: p.layoutAt(p.time).windows.map(w => w.id),
       bins: p.fftAt(p.time)?.length }
   })
   expect(state.bins).toBe(2048)
   if (state.duration > 149) {
     expect(state.t).toBe(149)
     expect(state.scene).toBe(cues.find(c => c.time <= 149 && 149 < c.end)?.scene)
-    expect(state.spectrum).toBeTruthy()
+    expect(state.windows).toEqual(['console'])
   }
   const automatic = await digest(page, state.t, 'current')
   await page.locator('canvas').drop({ files: 'public/bgm.mp3' })

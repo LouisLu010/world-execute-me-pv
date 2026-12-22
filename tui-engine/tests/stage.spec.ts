@@ -45,7 +45,10 @@ test('default soundtrack and HUD start at frame zero, scene overrides do not lea
   expect(snapshots[0]).toEqual(snapshots[3])
   expect(snapshots[0]).toMatchObject({ telemetry: { badge: 'ROOT', temp: 0.2, highlight: 'ctx' },
     process: ['other guest online', ''] })
-  for (const i of [1, 2]) expect(snapshots[i]).toMatchObject({
+  expect(snapshots[2]).toMatchObject({
+    telemetry: { badge: 'SANDBOX', temp: 0.7, ctx: '18k/128k', drm: 'LOCKED', kvHit: '94.2%' }, process: [],
+  })
+  expect(snapshots[1]).toMatchObject({
     telemetry: { badge: 'SANDBOX', temp: 0.7, ctx: '12k/128k', highlight: false }, process: [],
   })
   await expect(page.locator('#hud')).toBeHidden()
@@ -78,7 +81,8 @@ test('partial telemetry, legacy badge and two independent process captions updat
     states.push(await sample())
     return { states, telemetry: pv.telemetry }
   })
-  expect(result.telemetry).toEqual({ temp: 1.4, ctx: '126k/128k', highlight: true, badge: 'PANIC' })
+  expect(result.telemetry).toEqual({ temp: 1.4, ctx: '126k/128k', highlight: true, badge: 'PANIC',
+    drm: 'LOCKED', kvHit: '94.2%' })
   const states = result.states
   expect(new Set(states.map(s => s[0])).size).toBe(4)
   expect(states.map(s => s[1] !== states[0][1])).toEqual([false, false, false, true, true, false])

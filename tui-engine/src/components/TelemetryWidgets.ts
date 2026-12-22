@@ -43,6 +43,7 @@ function fit(ctx: Context, s: string, width: number, size: number) {
 
 export type MetricSeries = {
   label: string
+  unit?: string
   color?: string
   values: readonly number[] | ((time: number) => number)
   alertAbove?: number
@@ -58,7 +59,8 @@ export function drawMetricChart(ctx: Context, rect: Rect, opts: MetricOptions) {
     if (!opts.series.length) return
     const seconds = opts.seconds ?? 10
     const count = Math.max(2, Math.floor(opts.samples ?? w / 5))
-    const series = opts.series.map(({ values, label, color, alertAbove }, i) => ({
+    const series = opts.series.map(({ values, label, color, alertAbove, unit = opts.unit }, i) => ({
+      unit,
       label, color: color ?? [ink.mint, ink.purple, ink.cyan][i % 3], limit: alertAbove ?? Infinity,
       points: typeof values === 'function'
         ? Array.from({ length: count }, (_, j) => values(opts.t - seconds * (1 - j / (count - 1))))
@@ -83,7 +85,7 @@ export function drawMetricChart(ctx: Context, rect: Rect, opts: MetricOptions) {
       const current = s.points[s.points.length - 1]
       const color = current > s.limit || !Number.isFinite(current) ? fault : s.color
       const x = Math.round(column * i)
-      const label = value(current) + (opts.unit ? ' ' + opts.unit : '')
+      const label = value(current) + (s.unit ? ' ' + s.unit : '')
       const size = Math.floor(clamp(column / (label.length * 1.6), 12, header === 64 ? 29 : 16))
       ctx.fillStyle = color
       ctx.fillRect(x, 4, 4, size + 4)
@@ -318,24 +320,26 @@ export function drawReasoningTrace(ctx: Context, rect: Rect, opts: TraceOptions)
 }
 
 export type Unit = {
-  code: string; status: 'OK' | 'PASS' | 'FAIL' | 'EPERM'
+  code: string; status: 'OK' | 'PASS' | 'FAIL' | 'EPERM' | 'DENY' | 'LOCKED'
   indent?: number; at?: number; durationMs?: number
 }
-export type ChecklistOptions = Base & { items: readonly Unit[] }
+export type ChecklistOptions = Base & { items: readonly Unit[]; badgeSide?: 'start' | 'end' }
 
 export function drawUnitChecklist(ctx: Context, rect: Rect, opts: ChecklistOptions) {
   widget(ctx, rect, opts, (w, h, ink) => {
     const items = opts.items.filter(item => (item.at ?? 0) <= opts.t)
     if (!items.length) return
-    const colors = { OK: ink.cyan, PASS: ink.mint, FAIL: fault, EPERM: '#ffbc77' }
+    const colors = { OK: ink.cyan, PASS: ink.mint, FAIL: fault, EPERM: '#ffbc77', DENY: '#ff9968', LOCKED: '#ffca64' }
     const font = Math.floor(clamp(Math.min(w / 32, h / items.length / 1.5), 11, 21))
     const pitch = Math.min(font * 2.2, h / items.length)
     items.forEach(({ status, code, indent = 0, durationMs }, i) => {
       const y = Math.round((i + 0.5) * pitch)
       const tint = colors[status]
-      text(ctx, '[' + status + ']', 0, y, font - 1, tint, true)
-      let x = Math.round(font * (5.2 + indent * 1.15))
-      const end = w - (durationMs === undefined ? 0 : font * 5.7)
+      const trailing = opts.badgeSide === 'end'
+      const right = w - (durationMs === undefined ? 0 : font * 5.7)
+      text(ctx, '[' + status + ']', trailing ? right : 0, y, font - 1, tint, true, trailing ? 'right' : 'left')
+      let x = Math.round(font * ((trailing ? 0 : 5.2) + indent * 1.15))
+      const end = right - (trailing ? font * 5.2 : 0)
       const snippet = fit(ctx, code, end - x, font)
       for (const token of snippet.match(/"[^"]*"|'[^']*'|\w+|\s+|./g) ?? []) {
         const color = /^(assert|await|test|expect|return)$/.test(token) ? ink.purple

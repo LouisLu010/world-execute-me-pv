@@ -9,7 +9,7 @@ const previewOptions = ['monitor', 'stage', 'ops', 'overflow', 'drm', 'kvHit',
 const { values } = parseArgs({
   options: {
     start: { type: 'string', default: '0' },
-    count: { type: 'string', default: '960' },
+    count: { type: 'string', default: '1776' },
     scale: { type: 'string', default: '2' },
     out: { type: 'string', default: 'frames' },
     audio: { type: 'string' },
@@ -19,7 +19,7 @@ const { values } = parseArgs({
 const start = Number(values.start), count = Number(values.count), scale = Number(values.scale)
 if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(count) || count < 1 ||
     !Number.isSafeInteger(start + count) || ![1, 2].includes(scale)) {
-  throw RangeError('Use --start 0 --count 960 --scale 2 (or 1 for HD)')
+  throw RangeError('Use --start 0 --count 1776 --scale 2 (or 1 for HD)')
 }
 
 await mkdir(values.out, { recursive: true })

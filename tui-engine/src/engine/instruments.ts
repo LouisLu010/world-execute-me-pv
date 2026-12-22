@@ -4,6 +4,7 @@ import { lyricAt, lyricCount } from './lyrics'
 import { drawTelemetry, type Telemetry } from './telemetry'
 import type { Palette } from './theme'
 import { LYRIC_Y } from './wm'
+import { finalWordAttacks } from '../data/scene1'
 import cues from '../data/lyrics.json' with { type: 'json' }
 
 export const HEADER_H = 58
@@ -120,7 +121,7 @@ function tokenId(piece: string) {
   return id
 }
 const ids: number[] = []
-const lines = cues.map(({ text: line }) => {
+const lines = cues.map(({ text: line, scene }) => {
   let weight = 0
   const words = Array.from(line.matchAll(/[a-z0-9]+(?:'[a-z]+)?|[^\s]/gi), match => {
     const word = match[0]
@@ -134,15 +135,22 @@ const lines = cues.map(({ text: line }) => {
     }))
     return { start, end: weight, spaced, tokens }
   })
-  return { words, weight }
+  // Pin a known final word without changing the original line timings.
+  const last = words.at(-1)
+  const hit = scene === 1 && last ? finalWordAttacks.get(last.tokens.map(p => p.piece).join('')) : undefined
+  return { words, weight, last, hit }
 })
 
 export function tokensAt(t: number) {
   const cue = lyricAt(t)
   if (!cue) return null
-  const { words, weight } = lines[cue.index]
+  const { words, weight, last, hit } = lines[cue.index]
   const progress = clamp((t - cue.time) / (cue.end - cue.time))
-  const at = weight * progress
+  let at = weight * progress
+  if (last && hit && cue.time < hit && hit < cue.end) {
+    at = t < hit ? last.start * (t - cue.time) / (hit - cue.time)
+      : last.start + (weight - last.start) * (t - hit) / (cue.end - hit)
+  }
   const word = words.findIndex(w => at < w.end)
   if (word < 0) return null
   const current = words[word]

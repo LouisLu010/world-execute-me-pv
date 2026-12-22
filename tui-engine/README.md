@@ -1,6 +1,6 @@
 # world.execute(me) · TUI 动画引擎
 
-独立 Vite + TypeScript 单页工程。用 HTML Canvas 2D 绘制 16 秒的本地 CLI Agent 演示，逻辑尺寸 1920×1080，按 60 fps 采样。可使用同分支的音轨和歌词检查整首歌。尚未编排全曲剧情，终端代码与 Docker 界面均为动画内容，不会执行命令。
+独立 Vite + TypeScript 单页工程。默认播放正式第一幕 `01 / BOOT`，覆盖 0 至 29.6 秒。用 HTML Canvas 2D 在 1920×1080 逻辑画布上按 60 fps 采样。沿用分支已有的曲目、三视图与歌词。终端代码、日志和模型指标均为剧情动画，不会执行命令或请求推理服务。
 
 ## 运行
 
@@ -12,13 +12,30 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 打印的地址。默认从第 0 秒暂停，等待播放。访问 `/?t=6` 跳到四窗画面，`/?hud=0&scale=2&t=6` 打开干净的 4K 画面。用 `npm run build` 进行类型检查和构建，`npm run preview` 预览本目录下的 `dist/`。
+打开 Vite 打印的地址。默认从第 0 秒暂停，等待播放。访问 `/?t=10.3` 检查三视图、分片和构建彩蛋，`/?hud=0&scale=2&t=23.5` 打开间奏四窗的 4K 画面。用 `npm run build` 进行类型检查和构建，`npm run preview` 预览本目录下的 `dist/`。
 
 - 拖动底部标尺定位并暂停。空格播放或暂停，左右方向键步进一帧，H 隐藏或恢复 HUD，点击干净画面也可恢复。时码为 `分:秒:帧`。
 - 1080p / 4K 切换原生像素尺寸。Canvas 始终按 16:9 适配视口，预览大小不改变导出尺寸。字体通过 npm 依赖打包，运行时不请求外部字体。
 - FX 可调主题、顶栏徽章、容器层数、扫描线、辉光、暗角、色散、屏震、反色和透视旋转。
-- 将本地 MP3 拖入页面，或点击 browse。音频只在浏览器内解码，加载后回到零秒，时间轴长度随音频变化。启动时自动解码 `public/bgm.mp3`（如存在），按播放键后才出声。拖入音频优先于自动加载。使用 `/?bgm=0` 跳过自动加载。播放长音轨时，16 秒演示结束后恢复四窗，方便继续检查歌词和频谱，节拍事件不自动跟随歌曲 BPM。
-- 未加载音频时展示有种子的节拍频谱。加载后将音频解码到 48 kHz，按声道平均，以当前采样点为中心取 4096 点 Hann 窗，边界补零，实时计算 2048 个线性频点。频谱面板按对数频带取峰值，低频也会调制甜甜圈管径。
+- 将本地 MP3 拖入页面，或点击 browse。音频只在浏览器内解码，加载后回到零秒，时间轴长度随音频变化。启动时自动解码 `public/bgm.mp3`（如存在），按播放键后才出声。拖入音频优先于自动加载。使用 `/?bgm=0` 跳过自动加载。播放长音轨时，时间轴与歌词继续前进。未编排的幕停留在空闲提示符，不会循环第一幕。
+- 未加载音频时展示有种子的节拍频谱。加载后将音频解码到 48 kHz，按声道平均，以当前采样点为中心取 4096 点 Hann 窗，边界补零，实时计算 2048 个线性频点。从 30 Hz 到 18 kHz 取 64 个对数频带的峰值，每两个相邻频带取较大值驱动一柱。低频同时影响地形、肖像和右栏。
+
+## 第一幕验收
+
+入口在 `src/scenes/Scene1_SandboxInit.ts`。所有拍点使用绝对秒数，换音轨不改变分镜时间。控制台执行 `pv.seek(9.9)` 会自动采样音轨。用 `pv.layoutAt(t).boot` 可检查扫描进度、分片数、白闪、压缩和聚拢的即时状态。
+
+| 时间 | 60 fps 起始帧 | 画面 |
+| --- | ---: | --- |
+| 0 / 0.2 s | 0 / 12 | 主区域黑底光标，键入隔离命令 |
+| 2.0 s | 120 | 琥珀色策略弹窗、屏震和三项自检 |
+| 3.8 s | 228 | Neovim 与三视图按同一字符进度展开 |
+| 7.4 / 9.9 s | 444 / 594 | 下方新增 8×12 分片图，最后一片就绪时闪绿 |
+| 11.0 / 14.5 s | 660 / 870 | 保存并运行，回车白闪，桌面向水平线压缩 |
+| 14.8 s | 888 | 四窗同时出现，含双指标、透视地形、32 柱频谱和盲文肖像 |
+| 22.0 s | 1320 | 弹簧调宽，3D 视口所在右列占可用分栏宽度的 60% |
+| 29.0 / 29.6 s | 1740 / 1776 | 四窗聚拢，留下等待输入的提示符。第二幕歌词从 29.7 秒开始 |
+
+第一幕使用 `SANDBOX`、`TEMP: 0.70`、`DRM: LOCKED` 和 `KV_HIT: 94.2%`，上下文从 `4k/128k` 增至 `18k/128k`。右栏依次滚动 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV 和 FLASH_ATTN。手动设置徽章只覆盖徽章，FX Reset 恢复第一幕自动遥测。BSP 收放和白闪均限定在主桌面，三条仪表保持固定。
 
 ## Monitor 验收画面
 
@@ -44,8 +61,8 @@ pv.render(36.2, { bins: pv.fftAt(36.2) })
 ```
 
 - `setStage(label)` 设置阶段，空字符串恢复按幕编号显示的默认阶段。可在第五幕中单独切换到 `06 / RELEASE`，无需改动歌词幕号。`drm` 和 `kvHit` 省略时沿用旧值，传空字符串可隐藏。Monitor 默认补全这两个字段。
-- `setOpsFeed(ops, activeIndex?)` 自动打开右栏，指定从零开始的索引可锁定一行。省略索引时按时间滚动，低频驱动亮度与行内位移。传空数组关闭并清空自定义列表。用 **FX → SYSCALL / OPS** 或 `setOpsVisible(true | false)` 可保留列表来回切换，传 `null` 恢复随场景自动开关。默认仅 Monitor 显示。开启时右侧留出 148 个逻辑像素，平铺窗口与容器在剩余宽度内重新布局。
-- `pv.tokensAt(t)` 返回当前歌词、分词、词索引、连续游标和模拟 ID。使用词形切分和稳定散列模拟 BPE，未接入模型词表。现有歌词只提供句级时间和部分节拍，当前词按句内词长和标点权重估算。歌词间隙清空，ID 随游标滚动。默认 panic 主题改为十六进制溢出流，`pv.setTokenOverflow(true | false | null)` 可强制打开、关闭或恢复自动。
+- `setOpsFeed(ops, activeIndex?)` 自动打开右栏，指定从零开始的索引可锁定一行。省略索引时按时间滚动，低频驱动亮度与行内位移。传空数组关闭并清空自定义列表。用 **FX → SYSCALL / OPS** 或 `setOpsVisible(true | false)` 可保留列表来回切换，传 `null` 恢复随场景自动开关。第一幕和 Monitor 默认显示。开启时右侧留出 148 个逻辑像素，平铺窗口与容器在剩余宽度内重新布局。
+- `pv.tokensAt(t)` 返回当前歌词、分词、词索引、连续游标和模拟 ID。使用词形切分和稳定散列模拟 BPE，未接入模型词表。现有歌词只提供句级时间和部分节拍，第一幕为 `protection` 和 `Initialization` 预设了 2.0 秒和 9.9 秒的起点，其余词按句内词长和标点权重估算。歌词间隙清空，ID 随游标滚动。默认 panic 主题改为十六进制溢出流，`pv.setTokenOverflow(true | false | null)` 可强制打开、关闭或恢复自动。
 - `setSceneHandler` 的每帧返回值还可包含 `stage`、`ops: { ops, activeIndex? }` 和 `tokenOverflow`。URL 支持 `monitor=1`、`stage`、`drm`、`kvHit`、`ops=0|1`、`overflow=0|1`。导出脚本支持同名参数，如 `--stage "06 / RELEASE" --ops 1 --overflow 1`。
 
 ### 复用微组件
@@ -74,11 +91,11 @@ drawUnitChecklist(ctx, checksRect, { t, items: [
 ] })
 ```
 
-折线支持静态序列或按采样时刻计算的函数、独立阈值及自定纵轴。热力图数值映射到 0–1，非有限值自动标红，可按格覆盖 `text`、`color`、`textColor`。概率条默认高亮最大值，支持函数、显式 `selected` 与 0–6 位小数。追踪和断言按 `at` 显示，折叠状态由 `collapsed` 控制。完整可运行示例位于 `src/demo/monitor.ts`。
+折线支持静态序列或按采样时刻计算的函数、独立阈值、每条曲线的 `unit` 及自定纵轴。自检支持 `DENY` 和 `LOCKED`，可用 `badgeSide: 'end'` 将徽章排在行尾。热力图数值映射到 0–1，非有限值自动标红，可按格覆盖 `text`、`color`、`textColor`。概率条默认高亮最大值，支持函数、显式 `selected` 与 0–6 位小数。追踪和断言按 `at` 显示，折叠状态由 `collapsed` 控制。完整可运行示例位于 `src/demo/monitor.ts`。
 
 ## 白龙娘角色预览
 
-打开 **FX → Avatar**，在 `blueprint`、`braille`、`glitchRed`、`particles` 之间切换。`View` 选择视角，`Theme` 选择色板。点击画布收起面板，拖动时间轴检查任意帧。角色模式单独放大 02 窗格，保留顶栏、歌词和后期，暂时隐藏其他窗格。选择 `Demo` 或调用 `pv.setAvatar(null)` 恢复原布局。
+打开 **FX → Avatar**，在 `blueprint`、`braille`、`glitchRed`、`particles` 之间切换。`View` 选择视角，`Theme` 选择色板。点击画布收起面板，拖动时间轴检查任意帧。角色模式单独放大 02 窗格，保留顶栏、歌词和后期，暂时隐藏其他窗格。选择 `Timeline` 或调用 `pv.setAvatar(null)` 恢复原布局。
 
 在 Vite 地址后附加以下路径即可预览 4K。需要隐藏调试控件时加 `&hud=0`。
 
@@ -90,7 +107,7 @@ drawUnitChecklist(ctx, checksRect, { t, items: [
 | 血红背面撕裂与透视 | `/?mode=glitchRed&view=back&theme=panic&status=PANIC&glitch=0.72&tilt=-24&scale=2&t=6` |
 | 正面粒子聚合 | `/?mode=particles&view=front&scale=2&t=2.9` |
 
-- `mode` 省略时显示原 Demo，启用角色时默认 `view=all3`。色板与顶栏文案保持独立。`tint` 可覆盖角色颜色，十六进制的 `#` 在 URL 中写成 `%23`。
+- `mode` 省略时显示正式时间轴，启用角色时默认 `view=all3`。色板与顶栏文案保持独立。`tint` 可覆盖角色颜色，十六进制的 `#` 在 URL 中写成 `%23`。
 - 蓝图默认在前 4 秒由上至下扫描，`direction=right` 改为从左向右。`scan=0.7` 可锁定进度。0 时角色还未显现，1 时显示完整线稿和引线。
 - 盲文使用 U+2800–U+28FF 的 2×4 点位，按灰度和梯度编码后用固定点阵字形绘制，不依赖系统盲文字体。特写下沿 15% 渐隐，低频驱动辉光和轻微上下浮动。故障模式的 `glitch` 默认 0.55，低值保留清晰线稿，高值随 120 BPM 短脉冲撕裂，FFT 低频增强通道位移。眼部横带减弱偏移并避开乱码。
 - **FX → Quality** 调节角色采样质量，默认 1，有限数值限制在 0.2–1。低质量会减少盲文行列、柔化点阵并叠加按帧播种的轻微抖动。其他模式也会降低角色图层采样或粒子数量，界面和字幕仍按原生分辨率绘制。用 `/?mode=braille&view=portrait&quality=0.3&scale=2&t=6` 对比降质效果。
@@ -130,7 +147,7 @@ function drawAvatar(ctx: CanvasRenderingContext2D, t: number, audioEnergy: numbe
 
 ## 分幕调度、顶栏遥测和容器底栏
 
-`pv.sceneAt(t)` 返回 `{ t, scene, start, localTime, lyric }`，单位为秒。直接从 `src/data/lyrics.json` 的 `scene` 变化读取切点。当前五幕分别从 0、29.7、74.2、103.5 和 147.6 秒开始。第一幕含 0–0.2 秒的前奏，歌词间隙内 `lyric` 为 `null`，保留当前幕直至下一幕首句。未编排的幕沿用演示画面。
+`pv.sceneAt(t)` 返回 `{ t, scene, start, localTime, lyric }`，单位为秒。直接从 `src/data/lyrics.json` 的 `scene` 变化读取切点。当前五幕分别从 0、29.7、74.2、103.5 和 147.6 秒开始。第一幕含 0–0.2 秒的前奏，歌词间隙内 `lyric` 为 `null`，保留当前幕直至下一幕首句。未编排的幕保留终端提示符和全局仪表。
 
 在浏览器控制台中可以直接修改当前画面。下例展示两层容器、上下文告警和独立进程文案。
 
@@ -144,7 +161,7 @@ pv.setShellFooter('HYPERVISOR', 'guest 02  /  agent paused')
 pv.seek(36)
 ```
 
-- `setTelemetry` 合并传入字段，默认显示 `TEMP: 0.70 | CTX: 12k/128k` 和 `SANDBOX`。`temp` 是有限数值，保留两位小数，`ctx` 是最多 24 个字符的显示文本。`highlight` 可传 `'temp'`、`'ctx'`、`true`（全部告警）或 `false`（关闭）。旧接口 `setStatusBadge` 只更新徽章。`pv.telemetry` 返回当前画面生效的遥测值。
+- `setTelemetry` 合并传入字段，未编排的幕默认显示 `TEMP: 0.70 | CTX: 12k/128k` 和 `SANDBOX`。`temp` 是有限数值，保留两位小数，`ctx` 是最多 24 个字符的显示文本。`highlight` 可传 `'temp'`、`'ctx'`、`true`（全部告警）或 `false`（关闭）。旧接口 `setStatusBadge` 只更新徽章。`pv.telemetry` 返回当前画面生效的遥测值。
 - `setShellFooter(id, text)` 在外框左下角显示进程小字，保留右侧标识。支持 `DOCKER`、`HYPERVISOR`、`HOST`，传入 `null` 清除该层文案。通过 `pv.layoutAt(t).layers` 的 `process` 读取最终文案。
 
 正式编排可通过 `pv.setSceneHandler(幕号, 回调)` 按帧求值。回调只返回当前幕所需的字段，不调用会触发重绘的 setter。每次采样都从全局设置开始，倒拖无需手动撤销上一幕状态。
@@ -209,11 +226,11 @@ pv.render(6, pv.fftAt(6))
 ```sh
 npx playwright install chromium
 npm run build
-npm run frames -- --scale 2 --start 0 --count 960 --out frames/4k
-ffmpeg -framerate 60 -i frames/4k/%06d.png -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart demo.mp4
+npm run frames -- --scale 2 --start 0 --count 1776 --out frames/4k
+ffmpeg -framerate 60 -i frames/4k/%06d.png -i public/bgm.mp3 -t 29.6 -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart scene1.mp4
 ```
 
-`--scale 1` 为 1080p。先用 `--start 360 --count 3 --out frames/check` 测试第 6 秒的三帧。帧号从零开始，时间取 `n / 60`，第 0 到 959 帧覆盖半开区间 `[0,16)`。脚本不会覆盖已存在的 PNG，请给不同批次选择独立目录。完整 4K 序列需要数 GB 磁盘空间。预览可能跳帧，离线脚本会等待每张 PNG 写完。
+`--scale 1` 为 1080p。先用 `--start 360 --count 3 --out frames/check` 测试第 6 秒的三帧。帧号从零开始，时间取 `n / 60`，默认第 0 到 1775 帧覆盖半开区间 `[0,29.6)`。脚本不会覆盖已存在的 PNG，请给不同批次选择独立目录。完整 4K 序列需要数 GB 磁盘空间。预览可能跳帧，离线脚本会等待每张 PNG 写完。
 
 角色预览使用同名命令行参数。下面分别输出第 360 帧三视图、特写和背面故障画面。命令行中的颜色要加引号，如 `--tint '#b4edff'`。还可传 `--scan 0.75 --direction right`、`--assemble 1` 或 `--quality 0.30`。
 
@@ -244,7 +261,7 @@ pv.renderFrame(360, fft) // 同一个时间点
 
 | 接口 | 约定 |
 | --- | --- |
-| `render(t, fftData?)` | 非负秒数，允许任意顺序。省略 FFT 始终使用演示信号。输入可为 `Uint8Array(2048)` 或 `{ bins: Uint8Array(2048) }`，0 至 255 对应 −60 至 0 dB，频率从 DC 到 24 kHz 之前。传全零数组得到静音频谱。 |
+| `render(t, fftData?)` | 非负秒数，允许任意顺序。省略 FFT 时自动使用已加载音轨的对应频谱。未加载音轨时回退到确定性模拟信号。输入可为 `Uint8Array(2048)` 或 `{ bins: Uint8Array(2048) }`，0 至 255 对应 −60 至 0 dB，频率从 DC 到 24 kHz 之前。传全零数组得到静音频谱。 |
 | `renderFrame(n, fftData?)` | 帧号必须是非负安全整数。该接口直接计算 `n / 60`。 |
 | `loadAudio(file)`, `fftAt(t)`, `seek(t)` | 等待文件解码后按时间查询 FFT。`seek` 会读取当前音频并将时间约束在预览区间内。 |
 | `setScale(1 \| 2)`, `setHUD(visible)` | 调整原生像素尺寸，控制 Canvas 外的 DOM。无论 HUD 是否显示，导出始终只读 Canvas。 |
@@ -264,6 +281,7 @@ tui-engine/
 ├── src/
 │   ├── main.ts / style.css
 │   ├── data/lyrics.json  歌词时间区间
+│   ├── data/scene1.ts    第一幕拍点和词级高亮
 │   ├── components/TelemetryWidgets.ts  五种仪表组件
 │   ├── engine/
 │   │   ├── AvatarRenderer.ts  角色绘制、扫描、撕裂和粒子投影
@@ -279,25 +297,27 @@ tui-engine/
 │   │   ├── floating.ts   独立浮窗运动轨迹
 │   │   ├── audio.ts      PCM 解码、FFT
 │   │   └── math.ts       帧率、时码、PRNG、解析弹簧
+│   ├── scenes/
+│   │   ├── Scene1_SandboxInit.ts  第一幕分镜、窗格和镜头
+│   │   └── terrain.ts     透视线框地形
 │   └── demo/
 │       ├── monitor.ts     监视器示例与模拟数据
 │       ├── chrome.ts      共用窗格边框及标题
 │       ├── avatarPreview.ts   02 号窗格角色预览
-│       ├── timeline.ts   时间事件和频带
+│       ├── timeline.ts   默认时长和频带
 │       ├── scene.ts      状态栏、边框、窗口合成
-│       ├── panes.ts      代码打字、日志、频谱、浮窗
-│       └── torus.ts      三维圆环距离场、法线光照、ASCII 映射
+│       ├── panes.ts      旧示例窗格，未接入播放
+│       └── torus.ts      旧圆环示例，未接入播放
 └── tests/
     ├── avatar.spec.ts
     ├── monitor.spec.ts
+    ├── scene1.spec.ts
     ├── stage.spec.ts
     ├── browser.spec.ts
     └── wm.spec.ts
 ```
 
-演示固定为 120 BPM。0 秒单窗，2 秒左右分裂，4 秒两侧同时上下分裂，8 秒显示浮窗，9.5 秒关闭，10 秒甜甜圈全屏，11.5 秒恢复，12 秒拉远露出 Docker 外框，13 秒露出 Hypervisor，14 秒关闭两个下窗，15 秒回到单窗，长音轨在 16 秒后回到四窗。
-
-在 `src/demo/timeline.ts` 按时间顺序编排事件，允许同一时刻多次操作。新增窗口需要在 `src/demo/scene.ts` 注册标题和内容绘制函数。以下为最小布局示例。
+在场景模块中按时间顺序编排事件，允许同一时刻多次操作。`src/demo/scene.ts` 负责全局仪表、预览优先级与桌面合成。以下为最小布局示例。
 
 ```ts
 const wm = new TilingWM('editor')
@@ -312,15 +332,17 @@ const wm = new TilingWM('editor')
 const layout = wm.at(4.075)
 ```
 
-`split` 的比例属于原窗口，新窗在右侧或下方。关闭叶子会将兄弟子树提升一级，至少保留一个平铺窗口。动画将每次目标位置变化视为阶跃，叠加解析弹簧响应。中途再次改变目标可以保留连续的速度。采样不会修改轨道。新增效果时按时间或帧号派生独立 PRNG 种子，禁止依赖上一次渲染。
+`split` 的比例属于原窗口，新窗在右侧或下方。`splitRoot` 将整个已有布局作为第一个子树，`resizeRoot` 调整最外层分屏比例。关闭叶子会将兄弟子树提升一级，至少保留一个平铺窗口。动画将每次目标位置变化视为阶跃，叠加解析弹簧响应。中途再次改变目标可以保留连续的速度。采样不会修改轨道。新增效果时按时间或帧号派生独立 PRNG 种子，禁止依赖上一次渲染。
 
 ## 验证和边界
 
-`npm test` 先构建，再从本地生产预览地址运行 Playwright，并执行 BSP 单测。需要 Chromium、FFmpeg 和 libmp3lame。音频测试即时生成 10 秒双频 MP3，模拟自动加载地址并通过文件拖放加载，比较两条路径的输出帧和频谱柱峰值，临时文件在已忽略的测试目录中。若存在 `public/bgm.mp3`，还会用生产入口实际加载并再次拖入该文件，比较同一时刻的像素。
+`npm test` 先构建，再从本地生产预览地址运行 Playwright，并执行 BSP 单测。需要 Chromium、FFmpeg 和 libmp3lame。音频测试即时生成 22 秒双频 MP3，模拟自动加载地址并通过文件拖放加载，比较两条路径的输出帧和频谱柱峰值，临时文件在已忽略的测试目录中。若存在 `public/bgm.mp3`，还会用生产入口实际加载并再次拖入该文件，比较同一时刻的像素。
 
-两种尺寸各取 10 个时间点，覆盖弹簧过渡、浮窗、全屏、Docker 框和关窗。测试比较顺序、打乱顺序和反向渲染的完整 RGBA SHA-256，检查重载、HUD 隐藏、PNG 尺寸、频谱输入变化、FX 开关、播放和时间轴操作。另检查五套主题、状态徽章、反色像素、双向透视、歌词边界、三层嵌套和自由浮窗。控制台出现应用错误或警告会让测试失败。
+两种尺寸各取 10 个时间点，覆盖第一幕弹簧过渡、警告浮窗、分片装载和间奏。测试比较顺序、打乱顺序和反向渲染的完整 RGBA SHA-256，检查重载、HUD 隐藏、PNG 尺寸、频谱输入变化、FX 开关、播放和时间轴操作。另检查五套主题、状态徽章、反色像素、双向透视、歌词边界、三层嵌套和自由浮窗。控制台出现应用错误或警告会让测试失败。
 
 角色测试读取仓库的 1536×1024 设定图，检查白衣和发丝保留、裁切、盲文位序、加载失败及图层裁剪。通过生产入口的 FX 控件遍历 4 种模式、5 个视角和 sandbox / panic 两种主题的 40 组 4K 画面，另比较切换模式后乱序与反向采样的完整帧，检查 1080p 和 4K 下字幕栏不受透视和屏震位移影响。
+
+`tests/scene1.spec.ts` 验证第一幕的拍点、词级高亮、32 柱频带映射、四窗比例和幕尾收拢。两种分辨率各取 9 帧，将真实音轨 `seek` 与乱序 `renderFrame` 的完整 RGBA 哈希逐帧比较。
 
 `tests/stage.spec.ts` 验证正式音轨从第 0 帧就绪、五幕边界、跨幕反向跳转、局部告警与两层底栏、4K 渐隐、质量调节和脉冲撕裂。
 

@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test'
 import { TilingWM } from '../src/engine/wm'
-import { wm } from '../src/demo/timeline'
 
 test('BSP splits promote sibling subtrees and can reopen closed ids', () => {
   const tree = new TilingWM('A').split(1, 'A', 'B', 'x').split(2, 'B', 'C', 'y', 0.7)
@@ -21,7 +20,7 @@ test('interrupted springs preserve continuity and have no playback history', () 
   expect(w).toBeLessThan(width(0))
   expect(w).toBeGreaterThan(width(1.12))
   expect(width(1.04)).toBe(w)
-  expect(wm.at(2.32).windows[0].bounds.w).toBeLessThan(wm.at(3.5).windows[0].bounds.w)
+  expect(width(1.32)).toBeLessThan(width(3.5))
 })
 
 test('shell bounds reserve separate headers, footers and a global lyric strip', () => {
@@ -43,4 +42,19 @@ test('shell bounds reserve separate headers, footers and a global lyric strip', 
   }
   expect(tree.at(3.08).windows[0].bounds.w).toBeGreaterThan(tree.at(4.5).windows[0].bounds.w)
   expect(() => tree.zoomOut(9, 4)).toThrow()
+})
+
+test('root splits preserve both children, gap and focus through a resize', () => {
+  const wm = new TilingWM('left').split(0, 'left', 'right', 'x').splitRoot(2, 'bottom', 'y', 0.6)
+    .resizeRoot(5, 0.4)
+  const [left, right, bottom] = wm.at(7).windows
+  expect(left.bounds.h).toBeCloseTo((906 - 18) * 0.4)
+  expect(left.bounds.h).toBe(right.bounds.h)
+  expect(bottom.bounds.y).toBeCloseTo(left.bounds.y + left.bounds.h + 18)
+  expect(bottom.bounds.w).toBeCloseTo(left.bounds.w + right.bounds.w + 18)
+  expect(wm.at(4).windows[2].focused).toBe(true)
+  expect(wm.at(5).windows[0].bounds.h).toBe(wm.at(4).windows[0].bounds.h)
+  expect(wm.at(5.1).windows[0].bounds.h).toBeGreaterThan(left.bounds.h)
+  expect(() => wm.resizeRoot(6, 0)).toThrow()
+  expect(() => wm.splitRoot(8, 'right', 'x')).toThrow()
 })

@@ -120,6 +120,22 @@ export class TilingWM {
     return this.update(t, id)
   }
 
+  // Split the desktop as a unit, preserving the entire existing subtree.
+  splitRoot(t: number, next: string, axis: Axis, ratio = 0.5) {
+    this.check(t, undefined, next)
+    if (!(ratio > 0 && ratio < 1)) throw Error('Invalid BSP split')
+    this.tree = { axis, ratio, a: this.tree, b: next }
+    this.axes.set(next, axis)
+    return this.update(t, next)
+  }
+
+  resizeRoot(t: number, ratio: number) {
+    this.check(t)
+    if (typeof this.tree === 'string' || !(ratio > 0 && ratio < 1)) throw Error('Invalid BSP resize')
+    this.tree = { ...this.tree, ratio }
+    return this.update(t)
+  }
+
   float(t: number, id: string, rect: Rect) {
     this.check(t, undefined, id)
     this.floats.set(id, { ...rect })

@@ -62,6 +62,7 @@ function draw(t: number, fft?: Uint8Array) {
   // Apply all URL and HUD options before the first expensive 4K composition.
   if (!configured) return canvas
   const result = renderer.render(t, fft)
+  byId<HTMLInputElement>('ops').checked = stage.showingOps
   position = t
   lastFFT = fft?.slice()
   seek.value = String(t)
@@ -201,8 +202,12 @@ function setTheme(name: ThemeName) {
 }
 
 function setTelemetry(patch: Partial<Telemetry>) {
-  stage.telemetry = patchTelemetry(stage.telemetry, patch)
-  statusInput.value = stage.telemetry.badge
+  // Store only explicit overrides so e.g. changing a badge never freezes CTX.
+  const next = patchTelemetry({ ...defaults, ...stage.telemetry }, patch)
+  for (const key of Object.keys(patch) as (keyof Telemetry)[]) {
+    if (patch[key] !== undefined) Object.assign(stage.telemetry, { [key]: next[key] })
+  }
+  statusInput.value = next.badge
   draw(position, lastFFT)
 }
 
@@ -328,7 +333,7 @@ function effectsPanel() {
   for (const name of Object.keys(themes)) themeInput.add(new Option(name, name))
   themeInput.onchange = () => setTheme(themeInput.value as ThemeName)
   statusInput.oninput = () => {
-    stage.telemetry = patchTelemetry(stage.telemetry, { badge: statusInput.value })
+    stage.telemetry.badge = statusInput.value
     draw(position, lastFFT)
   }
   statusInput.onchange = () => setStatusBadge(statusInput.value)
@@ -358,12 +363,12 @@ function effectsPanel() {
     stage.feed = undefined
     stage.opsVisible = null
     stage.tokenOverflow = null
-    stage.telemetry = { ...defaults }
+    stage.telemetry = {}
     setMonitor(false)
     if (stage.avatar) setAvatar(null)
     if (stage.theme !== 'sandbox') setTheme('sandbox')
     stage.footers = {}
-    setTelemetry(defaults)
+    statusInput.value = defaults.badge
     if (stage.depth !== null) setZoomDepth(null)
     setEffects(defaultFX)
   }
@@ -450,7 +455,8 @@ const api = {
   get duration() { return duration },
   render(t: number, fftData?: FFTData) {
     pause()
-    return draw(t, fftData && 'bins' in fftData ? fftData.bins : fftData)
+    const bins = fftData && 'bins' in fftData ? fftData.bins : fftData
+    return draw(t, bins ?? audio?.fftAt(t))
   },
   renderFrame(n: number, fftData?: FFTData) {
     if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Expected non-negative frame index')
