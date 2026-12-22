@@ -3,23 +3,43 @@ import { HEIGHT, WIDTH, pad, timecode } from '../engine/math'
 import { editor, inspect, spectrum, terminal } from './panes'
 import { BPM, bandsAt, wm } from './timeline'
 import { torus } from './torus'
-import { LYRIC_Y } from '../engine/wm'
-import { lyricAt, lyricCount } from '../engine/lyrics'
+import { LYRIC_Y, type ShellId } from '../engine/wm'
+import { lyricAt, lyricCount, sceneAt } from '../engine/lyrics'
 import { themes, type ThemeName, type Palette } from '../engine/theme'
 import { FloatingLayer } from '../engine/floating'
 import { AvatarRenderer, type AvatarPreview } from '../engine/AvatarRenderer'
 import { previewAvatar } from './avatarPreview'
+import { defaults, drawTelemetry, patchTelemetry, type Telemetry } from '../engine/telemetry'
+
+export type SceneHandler = (clock: ReturnType<typeof sceneAt>) => {
+  telemetry?: Partial<Telemetry>
+  footers?: Partial<Record<ShellId, string>>
+  depth?: number
+  avatar?: AvatarPreview
+}
 
 export class Stage {
   theme: ThemeName = 'sandbox'
-  status = 'SANDBOX'
+  telemetry = { ...defaults }
+  footers: Partial<Record<ShellId, string>> = {}
+  readonly handlers = new Map<number, SceneHandler>()
   depth: number | null = null
   readonly floating = new FloatingLayer()
   readonly avatarRenderer = new AvatarRenderer(() => this.theme)
   avatar: AvatarPreview | null = null
 
   layoutAt(t: number) {
-    return { ...wm.at(t, this.depth), floating: this.floating.at(t), lyricY: LYRIC_Y }
+    const clock = sceneAt(t)
+    const cue = this.handlers.get(clock.scene)?.(clock)
+    const layout = wm.at(t, this.depth ?? cue?.depth ?? null)
+    const layers = layout.layers.map(layer => ({
+      ...layer, process: cue?.footers?.[layer.id] ?? this.footers[layer.id] ?? '',
+    }))
+    return {
+      ...layout, layers, clock, floating: this.floating.at(t), lyricY: LYRIC_Y,
+      telemetry: patchTelemetry(this.telemetry, cue?.telemetry ?? {}),
+      avatar: this.avatar ?? cue?.avatar ?? null,
+    }
   }
 
   draw = (ctx: Context, t: number, fft?: Uint8Array) => scene(ctx, this, t, fft)
@@ -44,7 +64,7 @@ function path(ctx: Context, ink: Palette, data: string, x: number, y: number, li
   ctx.restore()
 }
 
-function header(ctx: Context, ink: Palette, t: number, status: string) {
+function header(ctx: Context, ink: Palette, t: number, telemetry: Telemetry) {
   ctx.fillStyle = ink.header
   ctx.fillRect(0, 0, WIDTH, 57)
   ctx.fillStyle = ink.line
@@ -57,13 +77,7 @@ function header(ctx: Context, ink: Palette, t: number, status: string) {
   path(ctx, ink, 'M0 0L10 7 0 14M16 15H30', 42, 22, 3)
   text(ctx, 'world.execute(me)', 115, 29, 28, ink.frost, true)
   text(ctx, '/ local-agent', 418, 29, 25, ink.dim)
-  ctx.beginPath()
-  ctx.font = '700 24px ' + mono
-  const x = Math.round(1567 - ctx.measureText(status).width)
-  ctx.arc(x - 22, 29, 7, 0, 2 * Math.PI)
-  ctx.fillStyle = ink.mint
-  ctx.fill()
-  text(ctx, status, x, 29, 24, ink.mint, true)
+  drawTelemetry(ctx, ink, telemetry)
   text(ctx, `|  ${BPM} BPM  |  ${timecode(t)}`, WIDTH - 24, 29, 23, ink.frost, false, 'right')
 }
 
@@ -125,20 +139,21 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
   const ink = themes[stage.theme]
   ctx.fillStyle = ink.backdrop
   ctx.fillRect(0, 0, WIDTH, HEIGHT)
-  header(ctx, ink, t, stage.status)
+  const layout = stage.layoutAt(t)
+  header(ctx, ink, t, layout.telemetry)
   const bands = bandsAt(t, fft)
   const energy = Math.max(...bands.slice(0, 12))
-  if (stage.avatar) {
+  const { avatar } = layout
+  if (avatar) {
     const w = WIDTH - 32, h = LYRIC_Y - 96
     ctx.save()
     ctx.translate(16, 78)
-    frame(ctx, ink, ['02  avatar.renderer', stage.avatar.mode.toUpperCase(), titles.torus[2]], w, h, true)
-    previewAvatar(ctx, stage.avatarRenderer, stage.avatar, { x: 4, y: 49, w: w - 8, h: h - 53 }, ink, t, energy)
+    frame(ctx, ink, ['02  avatar.renderer', avatar.mode.toUpperCase(), titles.torus[2]], w, h, true)
+    previewAvatar(ctx, stage.avatarRenderer, avatar, { x: 4, y: 49, w: w - 8, h: h - 53 }, ink, t, energy)
     ctx.restore()
     lyrics(ctx, ink, t)
     return
   }
-  const layout = stage.layoutAt(t)
   // Clip the desktop, including all overlays, above the permanent caption rail.
   ctx.save()
   ctx.beginPath()
@@ -156,6 +171,13 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array) {
     ctx.strokeRect(x, y, w, h)
     text(ctx, shell.name, x + 26, y + 29, 24, accent, true)
     text(ctx, shell.footer, x + w - 26, y + h - 28, 21, accent, false, 'right')
+    if (shell.process) {
+      const available = w - ctx.measureText(shell.footer).width - 88
+      ctx.font = '19px ' + mono
+      ctx.fillStyle = ink.dim
+      ctx.textAlign = 'left'
+      ctx.fillText(shell.process, x + 26, y + h - 28, available)
+    }
     ctx.restore()
   }
   for (const p of layout.windows) {

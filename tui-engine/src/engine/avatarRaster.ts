@@ -50,11 +50,12 @@ export function brailleCode(bits: ArrayLike<number>) {
 }
 const threshold = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]
 
-export function braille(map: AvatarMap, width: number, height: number, light: RGB, shadow: RGB) {
+export function braille(map: AvatarMap, width: number, height: number, light: RGB, shadow: RGB, quality: number) {
   const { crop: { w, h }, mask, edge, gray } = map
   const pitch = height > 1000 ? 3 : 2
-  const cols = Math.max(1, Math.round(width / (2 * pitch)))
-  const rows = Math.max(1, Math.round(height / (4 * pitch)))
+  // Select the dot pitch at native scale before reducing the number of cells.
+  const cols = Math.max(1, Math.round(quality * width / (2 * pitch)))
+  const rows = Math.max(1, Math.round(quality * height / (4 * pitch)))
   const stride = cols * pitch * 2
   const glyphs = new Uint16Array(cols * rows)
   const levels = new Float32Array(glyphs.length * 8)
@@ -75,7 +76,7 @@ export function braille(map: AvatarMap, width: number, height: number, light: RG
     }
     glyphs[cell] = brailleCode(bits)
   }
-  return raster(stride, rows * pitch * 4, pixels => {
+  const layer = raster(stride, rows * pitch * 4, pixels => {
     const dot = pitch === 3 ? [0.13,0.83,0.13,0.83,1,0.83,0.13,0.83,0.13] : [1,0.36,0.36,0.06]
     for (let cell = 0; cell < glyphs.length; cell++) {
       const code = glyphs[cell]
@@ -85,14 +86,25 @@ export function braille(map: AvatarMap, width: number, height: number, light: RG
         const value = levels[cell * 8 + n]
         const x = (cell % cols * 2 + (n & 1)) * pitch
         const y = (Math.floor(cell / cols) * 4 + (n >> 1)) * pitch
+        // Fade glyph alpha, never the grid behind the layer. Glow inherits the mask.
+        const f = map.view === 'portrait' ? clamp((rows * 4 - 1 - y / pitch) / (rows * 4 * 0.15)) : 1
+        const opacity = f * f * (3 - 2 * f)
         for (let k = 0; k < dot.length; k++) {
           const p = 4 * ((y + Math.floor(k / pitch)) * stride + x + k % pitch)
           for (let c = 0; c < 3; c++) pixels[p+c] = shadow[c] + (light[c] - shadow[c]) * value
-          pixels[p+3] = dot[k] * 255
+          pixels[p+3] = dot[k] * 255 * opacity
         }
       }
     }
   })
+  if (quality < 1) {
+    // Soften only the reduced character grid. Leave the HUD and desktop at native resolution.
+    const ctx = layer.getContext('2d')!
+    ctx.filter = `blur(${(1 - quality) ** 2 * pitch * 0.58}px)`
+    ctx.globalCompositeOperation = 'copy'
+    ctx.drawImage(layer, 0, 0)
+  }
+  return layer
 }
 
 export function binary(map: AvatarMap, color: RGB, channel: boolean) {
@@ -100,13 +112,26 @@ export function binary(map: AvatarMap, color: RGB, channel: boolean) {
   return raster(w, h, pixels => {
     for (let i = 0; i < mask.length; i++) {
       if (!mask[i]) continue
-      const line = edge[i] > 56
+      const line = edge[i] > 68
       if (channel && !line) continue
-      const highlight = gray[i] > 238
+      // Distinguish the dark core of a stroke (especially the lashes and pupils)
+      // from its bright Sobel rim. Keep large bright areas dark between scan lines.
+      const light = clamp((gray[i] - 60) / 166)
       const scan = Math.floor(i / w) % 4 === 0
-      const level = line ? 1 : highlight ? (scan ? 0.62 : 0.24) : 0.04
+      const level = line ? 0.1 + 0.9 * light : 0.018 + (scan ? 0.28 : 0.11) * light ** 2
       for (let c = 0; c < 3; c++) pixels[4*i+c] = color[c] * level
       pixels[4*i+3] = 255
     }
   })
+}
+
+export function subsample(layer: HTMLCanvasElement, quality: number) {
+  if (quality === 1) return layer
+  const reduced = document.createElement('canvas')
+  reduced.width = Math.max(1, Math.round(layer.width * quality))
+  reduced.height = Math.max(1, Math.round(layer.height * quality))
+  const ctx = reduced.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(layer, 0, 0, reduced.width, reduced.height)
+  return reduced
 }

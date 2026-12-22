@@ -10,10 +10,11 @@ type Track = { id: string; start: Pane; steps: Step[]; born: number; closed: num
 const GAP = 18
 export const LYRIC_Y = HEIGHT - 78
 export const LEVELS = [
-  { name: 'DOCKER  /  local-agent:latest', footer: 'container  0x67ffb1    |    bridge: none' },
-  { name: 'HYPERVISOR / SIMULATION', footer: 'guest  01    |    virtual machine' },
-  { name: 'HOST / PHYSICAL', footer: 'host  00    |    bare metal' },
-]
+  { id: 'DOCKER', name: 'DOCKER  /  local-agent:latest', footer: 'container  0x67ffb1    |    bridge: none' },
+  { id: 'HYPERVISOR', name: 'HYPERVISOR / SIMULATION', footer: 'guest  01    |    virtual machine' },
+  { id: 'HOST', name: 'HOST / PHYSICAL', footer: 'host  00    |    bare metal' },
+] as const
+export type ShellId = typeof LEVELS[number]['id']
 const workspace = { x: 16, y: 78, w: WIDTH - 32, h: LYRIC_Y - 96 }
 
 export function checkDepth(depth: number) {

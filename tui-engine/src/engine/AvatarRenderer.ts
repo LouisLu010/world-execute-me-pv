@@ -3,7 +3,7 @@ import { clamp, FPS, prng } from './math'
 import { type Rect } from './wm'
 import { themes, type ThemeName } from './theme'
 import { loadSheet, type AvatarMap, type AvatarView, views } from './avatarSource'
-import { binary, blueprint, braille, rgb } from './avatarRaster'
+import { binary, blueprint, braille, rgb, subsample } from './avatarRaster'
 
 export { views, type AvatarView }
 export const modes = ['blueprint', 'braille', 'glitchRed', 'particles'] as const
@@ -13,12 +13,18 @@ export type AvatarOptions = {
   mode: AvatarMode
   t: number
   audioEnergy: number
+  quality?: number
   tintColor?: string
   glitch?: number
   scanProgress?: number
   scanDirection?: 'down' | 'right'
   assembleProgress?: number
 }
+export function avatarQuality(value = 1) {
+  if (!Number.isFinite(value)) throw RangeError('Invalid avatar quality')
+  return clamp(value, 0.2, 1)
+}
+
 export type AvatarPreview = Omit<AvatarOptions, 't' | 'audioEnergy'>
 
 type Inks = { light: string; accent: string; shadow: string }
@@ -53,11 +59,11 @@ const wing: Anchor = [87, 313, 'WING_SPAN', -1]
 const sigil: Anchor = [333, 105, 'OPENAI_SIGIL', 1]
 const tail: Anchor = [477, 701, 'TAIL_MESH', 1]
 const anchors: Record<AvatarView, Anchor[]> = {
-  all3: [horn, wing, [1203, 396, 'OPENAI_SIGIL', 1], [1433, 719, 'TAIL_MESH', 1]],
+  all3: [horn, wing, [1205, 403, 'OPENAI_SIGIL', 1], [1433, 719, 'TAIL_MESH', 1]],
   front: [horn, wing, sigil, tail],
   portrait: [horn, sigil],
   side: [[733, 56, 'HORN_ARRAY', -1], [864, 317, 'WING_SPAN', 1],
-    [675, 402, 'OPENAI_SIGIL', -1], [913, 695, 'TAIL_MESH', 1]],
+    [842, 921, 'OPENAI_SIGIL', 1], [913, 695, 'TAIL_MESH', 1]],
   back: [[1204, 52, 'HORN_ARRAY', -1], [1423, 311, 'WING_SPAN', 1],
     [1203, 396, 'OPENAI_SIGIL', -1], [1433, 719, 'TAIL_MESH', 1]],
 }
@@ -82,12 +88,22 @@ function annotate(ctx: Context, map: AvatarMap, sheet: AvatarMap, box: Rect, rec
     ctx.lineWidth = 1.25
     ctx.globalAlpha *= k
     ctx.beginPath()
-    ctx.arc(x, y, 5, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + (x1 - x) * k, y + (y1 - y) * k)
+    // Keep the leader clear of the knot itself on the waist / hem.
+    const knot = title === 'OPENAI_SIGIL' && (map.view === 'side' || map.view === 'all3')
+    const ring = knot ? 28 * box.h / sheet.crop.h : 5
+    ctx.arc(x, y, ring, 0, Math.PI * 2)
+    const angle = Math.atan2(y1 - y, x1 - x)
+    const x0 = x + Math.cos(angle) * ring, y0 = y + Math.sin(angle) * ring
+    ctx.moveTo(x0, y0)
+    ctx.lineTo(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
     if (k > 0.8) ctx.lineTo(x1 + (x2 - x1) * (k - 0.8) * 5, y1)
+    if (knot) {
+      ctx.save()
+      ctx.strokeStyle = 'rgba(0, 5, 9, 0.85)'
+      ctx.lineWidth = 4
+      ctx.stroke()
+      ctx.restore()
+    }
     ctx.stroke()
     if (k > 0.8) {
       ctx.globalAlpha *= (k - 0.8) * 5
@@ -133,59 +149,83 @@ function scan(ctx: Context, layer: HTMLCanvasElement, box: Rect, k: number, hori
   ctx.restore()
 }
 
-function glitch(ctx: Context, layers: HTMLCanvasElement[], box: Rect, opts: AvatarOptions, energy: number) {
+function glitch(ctx: Context, layers: HTMLCanvasElement[], box: Rect, opts: AvatarOptions,
+  energy: number, quality: number, sheetFraction: number) {
   const k = clamp(opts.glitch ?? 0.5)
   const { x, y, w, h } = box
-  if (k === 0) {
+  // A short 120 BPM envelope keeps the drawing intact between bursts. The
+  // strength control gates which beats tear, while FFT drives displacement.
+  const pulse = (0.5 + 0.5 * Math.cos(opts.t * 4 * Math.PI)) ** 5
+  const burst = smooth((k - 0.24) / 0.72) * pulse
+  if (burst < 0.025) {
     ctx.drawImage(layers[0], x, y, w, h)
     return
   }
-  const intensity = k * (0.45 + 1.6 * energy ** 2)
+  const intensity = burst * (0.65 + 1.35 * energy ** 2)
   const random = prng(0xd12a60 ^ Math.floor(opts.t * FPS + 1e-8))
   ctx.save()
-  ctx.translate(x + (random() - 0.5) * intensity * 28, y + (random() - 0.5) * intensity * 18)
-  const scale = h / layers[0].height
-  for (let row = 0; row < layers[0].height;) {
-    const rows = Math.min(layers[0].height - row, 3 + Math.floor(random() * 27))
-    const tear = random() < 0.28 * k
-    const offset = (random() - 0.5) * intensity * (tear ? 0.35 * w : 3)
-    const spread = (tear ? 6 + 16 * random() : 2) * intensity
-    ctx.save()
-    for (let c = 0; c < layers.length; c++) {
-      if (c) {
-        ctx.globalCompositeOperation = 'lighter'
-        ctx.globalAlpha = clamp((tear ? 0.92 : 0.12) * intensity)
+  ctx.translate(x + (random() - 0.5) * intensity * 20, y + (random() - 0.5) * intensity * 12)
+  const source = layers[0]
+  const scale = h / source.height
+  // Composite continuous runs of unbroken rows, splitting only the torn slices.
+  let start = 0
+  function clean(end: number) {
+    if (end > start) ctx.drawImage(source, 0, start, source.width, end - start,
+      0, start * scale, w, (end - start) * scale)
+  }
+  for (let row = 0; row < source.height;) {
+    const rows = Math.min(source.height - row, Math.ceil(quality * (3 + random() * 23)))
+    const top = sheetFraction * row / source.height
+    const bottom = sheetFraction * (row + rows) / source.height
+    const face = opts.view !== 'back' && top < 0.18 && bottom > 0.085
+    if (random() < (0.12 + 0.33 * burst) * (face ? 0.22 : 1)) {
+      clean(row)
+      const strength = face ? intensity * 0.12 : intensity
+      const offset = (random() - 0.5) * strength * 0.32 * w
+      const spread = (6 + 16 * random()) * strength
+      const alpha = ctx.globalAlpha
+      ctx.save()
+      for (let c = 0; c < layers.length; c++) {
+        if (c) {
+          ctx.globalCompositeOperation = 'lighter'
+          ctx.globalAlpha = alpha * clamp(strength)
+        }
+        const dx = c === 0 ? 0 : c === 1 ? -spread : spread
+        ctx.drawImage(layers[c], 0, row, source.width, rows, offset + dx, row * scale, w, rows * scale + 0.35)
       }
-      const dx = c === 0 ? 0 : c === 1 ? -spread : spread
-      ctx.drawImage(layers[c], 0, row, layers[c].width, rows,
-        offset + dx, row * scale, w, rows * scale + 0.35)
-    }
-    ctx.restore()
-    if (tear && random() < 0.8) {
-      const width = w * (0.08 + random() * 0.26), left = random() * (w - width) + offset
-      ctx.fillStyle = '#120006'
-      ctx.fillRect(left, row * scale, width, 17)
-      const bytes = Array.from({ length: Math.floor(width / 9) }, () => Math.floor(random() * 16).toString(16)).join('')
-      text(ctx, bytes.toUpperCase(), left, row * scale + 9, 15, random() > 0.7 ? '#c5fcff' : '#ff364c', true)
+      ctx.restore()
+      if (!face && burst > 0.15 && random() < 0.75) {
+        const width = w * (0.08 + random() * 0.26), left = random() * (w - width) + offset
+        const size = 15 / Math.sqrt(quality)
+        ctx.fillStyle = '#120006'
+        ctx.fillRect(left, row * scale, width, size + 2)
+        const bytes = Array.from({ length: Math.floor(width / (size * 0.6)) },
+          () => Math.floor(random() * 16).toString(16)).join('')
+        text(ctx, bytes.toUpperCase(), left, row * scale + size / 2, size, random() > 0.7 ? '#c5fcff' : '#ff364c', true)
+      }
+      start = row + rows
     }
     row += rows
   }
+  clean(source.height)
   ctx.restore()
 }
 
-function particles(ctx: Context, map: AvatarMap, box: Rect, rect: Rect, opts: AvatarOptions, ink: Inks) {
+function particles(ctx: Context, map: AvatarMap, box: Rect, rect: Rect, opts: AvatarOptions, ink: Inks, quality: number) {
   const progress = clamp(opts.assembleProgress ?? 1)
   const energy = clamp(opts.audioEnergy)
   const alpha = ctx.globalAlpha
   const { t } = opts
-  ctx.font = '14px ' + mono
+  const columns = Math.round(110 * quality)
+  ctx.font = 14 / Math.sqrt(quality) + 'px ' + mono
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  for (const p of map.targets) {
+  for (let i = 0; i < map.targets.length * quality; i++) {
+    const p = map.targets[Math.floor(i / quality)]
     const k = smooth((progress - p.offset * 0.23) / 0.77)
     const depth = p.depth * (1 - k)
     const perspective = 1 / (1 - 0.42 * depth)
-    const col = Math.floor(p.column * 110) / 110
+    const col = Math.floor(p.column * columns) / columns
     // Fade a wrapping glyph out at both ends of its column. Transfer it to a
     // continuous orbit before convergence so assembled points never teleport.
     const phase = (t * p.speed + p.offset) % 1
@@ -244,6 +284,7 @@ export class AvatarRenderer {
     const map = this.maps[view]
     if (!map || !modes.includes(mode)) throw RangeError('Unknown avatar view or mode')
     const energy = clamp(options.audioEnergy)
+    const quality = avatarQuality(options.quality)
     const box = fit(rect, map)
     const ink = inks(this.theme(), tintColor)
     ctx.save()
@@ -251,19 +292,24 @@ export class AvatarRenderer {
       ctx.beginPath()
       ctx.rect(rect.x, rect.y, rect.w, rect.h)
       ctx.clip()
+      if (quality < 1) {
+        const rand = prng(0x60ac1d ^ Math.floor(t * FPS + 1e-8))
+        const jitter = (1 - quality) * Math.min(3, rect.h / 180)
+        ctx.translate((rand() * 2 - 1) * jitter, (rand() * 2 - 1) * jitter)
+      }
       if (mode === 'particles') {
-        particles(ctx, map, box, rect, options, ink)
+        particles(ctx, map, box, rect, options, ink, quality)
         return
       }
       const transform = ctx.getTransform()
       const scale = Math.hypot(transform.a, transform.b)
       const w = Math.round(box.w * scale), h = Math.round(box.h * scale)
-      const key = [view, mode, ink.light, ink.shadow, ink.accent, mode === 'braille' ? w + '/' + h : ''].join('|')
+      const key = [view, mode, quality, ink.light, ink.shadow, ink.accent, mode === 'braille' ? w + '/' + h : ''].join('|')
       if (this.cache?.key !== key) {
         const layers = mode === 'blueprint' ? [blueprint(map, rgb(ink.light), rgb(ink.accent))]
-          : mode === 'braille' ? [braille(map, w, h, rgb(ink.light), rgb(ink.shadow))]
+          : mode === 'braille' ? [braille(map, w, h, rgb(ink.light), rgb(ink.shadow), quality)]
           : [binary(map, rgb(tintColor ?? '#ff132e'), false), binary(map, [0, 195, 255], true), binary(map, [74, 0, 255], true)]
-        this.cache = { key, layers }
+        this.cache = { key, layers: mode === 'braille' ? layers : layers.map(layer => subsample(layer, quality)) }
       }
       const { layers } = this.cache
       if (mode === 'blueprint') {
@@ -272,15 +318,16 @@ export class AvatarRenderer {
         annotate(ctx, map, this.maps.all3, box, rect, k, horizontal, ink)
       } else if (mode === 'braille') {
         const breath = 0.5 + 0.5 * Math.sin(t * 2.4)
-        ctx.imageSmoothingEnabled = false
-        ctx.globalAlpha *= 0.88 + 0.08 * energy + 0.04 * breath
+        const lift = (breath - 0.5) * (1.4 + 4.6 * energy)
+        ctx.imageSmoothingEnabled = quality < 1
+        ctx.globalAlpha *= 0.83 + 0.12 * energy + 0.05 * breath
         ctx.shadowColor = `color-mix(in srgb, ${ink.accent} 55%, transparent)`
-        ctx.shadowBlur = scale * (2.5 + energy * 2 + breath * 0.4)
+        ctx.shadowBlur = scale * (2.3 + energy * 3 + breath * 0.6)
         // Integer backing pixels keep the 2x4 glyphs sharp under both export scales.
         const layer = layers[0]
-        ctx.drawImage(layer, Math.round(box.x * scale) / scale, Math.round(box.y * scale) / scale,
-          layer.width / scale, layer.height / scale)
-      } else glitch(ctx, layers, box, options, energy)
+        ctx.drawImage(layer, Math.round(box.x * scale) / scale, Math.round((box.y - lift) * scale) / scale,
+          quality === 1 ? layer.width / scale : box.w, quality === 1 ? layer.height / scale : box.h)
+      } else glitch(ctx, layers, box, options, energy, quality, map.crop.h / this.maps.all3.crop.h)
     } finally {
       ctx.restore()
     }

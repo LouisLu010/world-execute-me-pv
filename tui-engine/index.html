@@ -15,7 +15,7 @@
       <footer id="hud">
         <div class="timeline">
           <div id="ticks" aria-hidden="true"></div>
-          <input id="seek" type="range" min="0" max="16" step="any" value="6" aria-label="Timeline" />
+          <input id="seek" type="range" min="0" max="16" step="any" value="0" aria-label="Timeline" />
         </div>
         <div class="controls">
           <div class="transport">
@@ -26,7 +26,7 @@
             </button>
             <button id="next" title="Next frame (→)" aria-label="Next frame"><svg><path d="M19 5v14M5 5l11 7-11 7Z"/></svg></button>
           </div>
-          <output id="time">00:06:00 / 00:16:00</output>
+          <output id="time">00:00:00 / 00:16:00</output>
           <button id="load" title="Load local audio">
             <svg><path d="M8 18V6l12-3v12M8 7l12-3"/><ellipse cx="5" cy="18" rx="3" ry="2.2"/><ellipse cx="17" cy="15" rx="3" ry="2.2"/></svg>
             <span id="filename"><span class="wide">Drop audio or </span><u>browse</u></span>
@@ -47,6 +47,8 @@
           <label>Theme <select id="theme" aria-label="Theme"></select></label>
           <label>Avatar <select id="avatar-mode" aria-label="Avatar mode"><option value="">Demo</option></select></label>
           <label>View <select id="avatar-view" aria-label="Avatar view"></select></label>
+          <label hidden>Quality <input type="range" id="quality" min="0.2" max="1" step="0.01" value="1"
+            aria-label="Avatar quality" /><output id="quality-value" for="quality">1.00</output></label>
           <label>Status <input id="status" type="text" value="SANDBOX" maxlength="28" aria-label="Status badge" /></label>
           <label>Zoom <select id="depth" aria-label="Zoom depth">
             <option value="">Timeline</option><option value="0">Desktop</option>

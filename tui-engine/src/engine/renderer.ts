@@ -119,8 +119,11 @@ export class Renderer {
     src.save()
     src.setTransform(scale, 0, 0, scale, 0, 0)
     src.clearRect(0, 0, WIDTH, HEIGHT)
-    this.scene(src, t, fftData)
-    src.restore()
+    try {
+      this.scene(src, t, fftData)
+    } finally {
+      src.restore()
+    }
 
     const rand = prng(Math.floor(t * FPS + 1e-8) ^ 0x67ffb1)
     const dx = Math.round((rand() * 2 - 1) * fx.shake * scale)

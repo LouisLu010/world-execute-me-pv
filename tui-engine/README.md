@@ -12,7 +12,7 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 打印的地址。默认暂停在第 6 秒的四窗画面。访问 `/?t=0` 从开头预览，`/?hud=0&scale=2&t=6` 打开干净的 4K 画面。用 `npm run build` 进行类型检查和构建，`npm run preview` 预览本目录下的 `dist/`。
+打开 Vite 打印的地址。默认从第 0 秒暂停，等待播放。访问 `/?t=6` 跳到四窗画面，`/?hud=0&scale=2&t=6` 打开干净的 4K 画面。用 `npm run build` 进行类型检查和构建，`npm run preview` 预览本目录下的 `dist/`。
 
 - 拖动底部标尺定位并暂停。空格播放或暂停，左右方向键步进一帧，H 隐藏或恢复 HUD，点击干净画面也可恢复。时码为 `分:秒:帧`。
 - 1080p / 4K 切换原生像素尺寸。Canvas 始终按 16:9 适配视口，预览大小不改变导出尺寸。字体通过 npm 依赖打包，运行时不请求外部字体。
@@ -36,7 +36,8 @@ npm run dev
 
 - `mode` 省略时显示原 Demo，启用角色时默认 `view=all3`。色板与顶栏文案保持独立。`tint` 可覆盖角色颜色，十六进制的 `#` 在 URL 中写成 `%23`。
 - 蓝图默认在前 4 秒由上至下扫描，`direction=right` 改为从左向右。`scan=0.7` 可锁定进度。0 时角色还未显现，1 时显示完整线稿和引线。
-- 盲文使用 U+2800–U+28FF 的 2×4 点位，按灰度和梯度编码后用固定点阵字形绘制，不依赖系统盲文字体。音轨低频驱动呼吸辉光。故障模式以红黑为基底，`glitch` 默认 0.55，设为 0 可查看静止底图。低频重拍会加大通道偏移。
+- 盲文使用 U+2800–U+28FF 的 2×4 点位，按灰度和梯度编码后用固定点阵字形绘制，不依赖系统盲文字体。特写下沿 15% 渐隐，低频驱动辉光和轻微上下浮动。故障模式的 `glitch` 默认 0.55，低值保留清晰线稿，高值随 120 BPM 短脉冲撕裂，FFT 低频增强通道位移。眼部横带减弱偏移并避开乱码。
+- **FX → Quality** 调节角色采样质量，默认 1，有限数值限制在 0.2–1。低质量会减少盲文行列、柔化点阵并叠加按帧播种的轻微抖动。其他模式也会降低角色图层采样或粒子数量，界面和字幕仍按原生分辨率绘制。用 `/?mode=braille&view=portrait&quality=0.3&scale=2&t=6` 对比降质效果。
 - 粒子动画每 10 秒循环。0–0.5 秒为字符雨，0.5–4 秒聚合，4–7.5 秒保持成形，7.5–10 秒向上飘散。`assemble=1` 可固定成形状态。显式进度参数范围均为 0–1。
 - `window.__ready` 在字体、角色预处理、首帧和可选音轨加载流程完成后变为 `true`。图片缺失或解码失败时保持 `false`，错误写入 `window.__initError`，导出脚本会中止。自动加载音轨失败仍可预览，使用演示频谱。
 
@@ -67,9 +68,47 @@ function drawAvatar(ctx: CanvasRenderingContext2D, t: number, audioEnergy: numbe
 }
 ```
 
-`draw` 的 `t` 用秒，`audioEnergy` 取 0–1。可选字段有 `tintColor`（CSS 颜色）、`glitch`、`scanDirection`、`scanProgress`、`assembleProgress`。直接调用时默认扫描、聚合均已完成，故障强度 0.5。自动进度由预览层提供。`pv.setAvatar({...})` 接收同一组选项，时间和能量由引擎从 `t`、FFT 生成。
+`draw` 的 `t` 用秒，`audioEnergy` 取 0–1。可选字段有 `quality`、`tintColor`（CSS 颜色）、`glitch`、`scanDirection`、`scanProgress`、`assembleProgress`。直接调用时默认扫描、聚合均已完成，故障强度 0.5。自动进度由预览层提供。`pv.setAvatar({...})` 接收同一组选项，时间和能量由引擎从 `t`、FFT 生成。
 
 `public/gpt.png` 只在解码时绘制一次到离屏画布。预处理从横向三等分线开始，若切线穿过轮廓则移到邻近白色间隙。每个视图仅从四边沿四连通区域泛洪，候选背景须亮度大于 240 且 RGB 最大通道差不超过 14，透明背景也可识别。特写继承正面保护掩码，避免截断衣服后从切口去白。缓存灰度、前景、Sobel 和每视图 3000 个带深度的目标点。用 `pv.avatarRenderer.describe('front')` 检查裁切框和目标数量。特写比例和标注锚点按当前设定图校准，更换构图时需相应调整。
+
+## 分幕调度、顶栏遥测和容器底栏
+
+`pv.sceneAt(t)` 返回 `{ t, scene, start, localTime, lyric }`，单位为秒。直接从 `src/data/lyrics.json` 的 `scene` 变化读取切点。当前五幕分别从 0、29.7、74.2、103.5 和 147.6 秒开始。第一幕含 0–0.2 秒的前奏，歌词间隙内 `lyric` 为 `null`，保留当前幕直至下一幕首句。未编排的幕沿用演示画面。
+
+在浏览器控制台中可以直接修改当前画面。下例展示两层容器、上下文告警和独立进程文案。
+
+```js
+const pv = window.pv
+pv.setAvatar(null)
+pv.setZoomDepth(2)
+pv.setTelemetry({ badge: 'ROOT', temp: 1.3, ctx: '124k/128k', highlight: 'ctx' })
+pv.setShellFooter('DOCKER', 'pid 4312  /  neighbor-02  /  sleeping')
+pv.setShellFooter('HYPERVISOR', 'guest 02  /  agent paused')
+pv.seek(36)
+```
+
+- `setTelemetry` 合并传入字段，默认显示 `TEMP: 0.70 | CTX: 12k/128k` 和 `SANDBOX`。`temp` 是有限数值，保留两位小数，`ctx` 是最多 24 个字符的显示文本。`highlight` 可传 `'temp'`、`'ctx'`、`true`（全部告警）或 `false`（关闭）。旧接口 `setStatusBadge` 只更新徽章。`pv.telemetry` 返回当前画面生效的遥测值。
+- `setShellFooter(id, text)` 在外框左下角显示进程小字，保留右侧标识。支持 `DOCKER`、`HYPERVISOR`、`HOST`，传入 `null` 清除该层文案。通过 `pv.layoutAt(t).layers` 的 `process` 读取最终文案。
+
+正式编排可通过 `pv.setSceneHandler(幕号, 回调)` 按帧求值。回调只返回当前幕所需的字段，不调用会触发重绘的 setter。每次采样都从全局设置开始，倒拖无需手动撤销上一幕状态。
+
+```js
+pv.setAvatar(null)
+pv.setZoomDepth(null)
+pv.setSceneHandler(2, ({ localTime }) => ({
+  depth: 2,
+  telemetry: {
+    temp: 0.7 + 0.1 * Math.sin(localTime),
+    ctx: '124k/128k',
+    highlight: localTime > 8 ? 'ctx' : false,
+  },
+  footers: { DOCKER: 'pid 4312  /  sleeping', HYPERVISOR: 'guest 02  /  paused' },
+}))
+pv.seek(39)
+```
+
+回调也可返回 `avatar: { mode: 'braille', view: 'portrait', quality: 0.3 }`。手动设置的预览角色和固定缩放深度优先于回调，传 `null` 恢复调度。角色预览独占 02 大窗格，查看容器时需退出角色预览。用 `pv.setSceneHandler(2, null)` 注销回调。正式导出需在启动代码中注册回调并重新构建，控制台中的临时设置仅对当前页面有效。
 
 ## 歌词与主题
 
@@ -105,7 +144,7 @@ pv.render(6, pv.fftAt(6))
 - `setStatusBadge(value)` 接受最多 28 个字符，空白恢复 `SANDBOX`。可用 `pv.theme` 和 `pv.statusBadge` 读取当前值。
 - `setZoomDepth(0 | 1 | 2 | 3 | null)` 可固定为桌面、Docker、Hypervisor 或 Host，传 `null` 恢复时间轴。分镜中用 `wm.zoomOut(t, depth)` 编排弹簧过渡，旧的 `true` 和 `false` 仍对应 1 和 0。
 - `setFloatingWindows(items)` 替换独立浮窗层，传 `[]` 清空。每个窗口需唯一的 `id`、左上角 `x/y`、正数宽高 `w/h`。其余字段可省略。窗口在 `[start, end)` 可见，默认从零秒持续显示。`vx/vy` 是逻辑像素每秒，`angle` 是初始角度，`spin` 是每秒旋转度数。位置和角度均从 `t - start` 计算。`z` 较大的后绘制，窗口不会抢占 BSP 焦点或触发重新平铺。
-- FX 的 Reset 恢复默认主题、状态、后期和时间轴层数，保留脚本创建的浮窗。调用 `pv.layoutAt(t)` 可检查 `layers`、`depth`、`windows`、`floating` 和 `lyricY`。
+- FX 的 Reset 恢复默认主题、遥测、后期和时间轴层数，清除手动设置的进程文案和预览角色，保留脚本创建的浮窗和分幕回调。调用 `pv.layoutAt(t)` 可检查 `layers`、`depth`、`windows`、`floating` 和 `lyricY`。
 
 ## 逐帧导出
 
@@ -120,7 +159,7 @@ ffmpeg -framerate 60 -i frames/4k/%06d.png -c:v libx264 -crf 16 -pix_fmt yuv420p
 
 `--scale 1` 为 1080p。先用 `--start 360 --count 3 --out frames/check` 测试第 6 秒的三帧。帧号从零开始，时间取 `n / 60`，第 0 到 959 帧覆盖半开区间 `[0,16)`。脚本不会覆盖已存在的 PNG，请给不同批次选择独立目录。完整 4K 序列需要数 GB 磁盘空间。预览可能跳帧，离线脚本会等待每张 PNG 写完。
 
-角色预览使用同名命令行参数。下面分别输出第 360 帧三视图、特写和背面故障画面。命令行中的颜色要加引号，如 `--tint '#b4edff'`。还可传 `--scan 0.75 --direction right` 或 `--assemble 1`。
+角色预览使用同名命令行参数。下面分别输出第 360 帧三视图、特写和背面故障画面。命令行中的颜色要加引号，如 `--tint '#b4edff'`。还可传 `--scan 0.75 --direction right`、`--assemble 1` 或 `--quality 0.30`。
 
 ```sh
 npm run frames -- --mode blueprint --view all3 --theme sandbox --scale 2 --start 360 --count 1 --out frames/sheet
@@ -176,7 +215,8 @@ tui-engine/
 │   │   ├── renderer.ts   画布、分辨率、后期合成
 │   │   ├── grid.ts       字符网格和文本
 │   │   ├── wm.ts         BSP 树和弹簧轨道
-│   │   ├── lyrics.ts     歌词校验和时间查询
+│   │   ├── lyrics.ts     歌词校验、五幕切点和时间查询
+│   │   ├── telemetry.ts  顶栏遥测和告警
 │   │   ├── theme.ts      五套色板和明暗渐变
 │   │   ├── floating.ts   独立浮窗运动轨迹
 │   │   ├── audio.ts      PCM 解码、FFT
@@ -189,6 +229,7 @@ tui-engine/
 │       └── torus.ts      三维圆环距离场、法线光照、ASCII 映射
 └── tests/
     ├── avatar.spec.ts
+    ├── stage.spec.ts
     ├── browser.spec.ts
     └── wm.spec.ts
 ```
@@ -219,5 +260,7 @@ const layout = wm.at(4.075)
 两种尺寸各取 10 个时间点，覆盖弹簧过渡、浮窗、全屏、Docker 框和关窗。测试比较顺序、打乱顺序和反向渲染的完整 RGBA SHA-256，检查重载、HUD 隐藏、PNG 尺寸、频谱输入变化、FX 开关、播放和时间轴操作。另检查五套主题、状态徽章、反色像素、双向透视、歌词边界、三层嵌套和自由浮窗。控制台出现应用错误或警告会让测试失败。
 
 角色测试读取仓库的 1536×1024 设定图，检查白衣和发丝保留、裁切、盲文位序、加载失败及图层裁剪。通过生产入口的 FX 控件遍历 4 种模式、5 个视角和 sandbox / panic 两种主题的 40 组 4K 画面，另比较切换模式后乱序与反向采样的完整帧，检查 1080p 和 4K 下字幕栏不受透视和屏震位移影响。
+
+`tests/stage.spec.ts` 验证正式音轨从第 0 帧就绪、五幕边界、跨幕反向跳转、局部告警与两层底栏、4K 渐隐、质量调节和脉冲撕裂。
 
 像素一致性的前提是相同的浏览器版本、字体、渲染环境、代码、分辨率、后期参数、时间与 FFT 输入。建议离线批次固定 Chromium 版本和依赖锁文件。中文优先使用系统的 Noto Sans Mono CJK SC 或微软雅黑。不同系统的字体光栅化、Canvas 滤镜和音频解码可能有差异。60 fps 是采样和编码规格，实际预览速度取决于设备。

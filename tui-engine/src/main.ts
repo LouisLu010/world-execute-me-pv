@@ -2,13 +2,14 @@ import './style.css'
 import { Soundtrack } from './engine/audio'
 import { FPS, clamp, pad, timecode } from './engine/math'
 import { Renderer, defaultFX, effectRanges, type EffectPatch, type Effects, type Scale } from './engine/renderer'
-import { Stage } from './demo/scene'
+import { Stage, type SceneHandler } from './demo/scene'
 import { DURATION } from './demo/timeline'
 import { themes, type ThemeName } from './engine/theme'
-import { checkDepth } from './engine/wm'
-import { lyricAt } from './engine/lyrics'
+import { checkDepth, LEVELS, type ShellId } from './engine/wm'
+import { lyricAt, sceneAt } from './engine/lyrics'
 import type { FloatingWindow } from './engine/floating'
-import { modes, views, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
+import { defaults, patchTelemetry, type Telemetry } from './engine/telemetry'
+import { avatarQuality, modes, views, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = document.querySelector('canvas')!
@@ -22,7 +23,7 @@ const notice = byId('notice')
 const drop = byId('drop')
 for (const svg of document.querySelectorAll('svg')) svg.setAttribute('viewBox', '0 0 24 24')
 
-let position = 6
+let position = 0
 let duration = DURATION
 let playing = false
 let configured = false
@@ -41,6 +42,7 @@ const statusInput = byId<HTMLInputElement>('status')
 const depthInput = byId<HTMLSelectElement>('depth')
 const modeInput = byId<HTMLSelectElement>('avatar-mode')
 const viewInput = byId<HTMLSelectElement>('avatar-view')
+const qualityInput = byId<HTMLInputElement>('quality')
 
 function ruler() {
   const count = innerWidth < 550 ? 4 : innerWidth < 930 ? 8 : 16
@@ -197,9 +199,27 @@ function setTheme(name: ThemeName) {
   draw(position, lastFFT)
 }
 
+function setTelemetry(patch: Partial<Telemetry>) {
+  stage.telemetry = patchTelemetry(stage.telemetry, patch)
+  statusInput.value = stage.telemetry.badge
+  draw(position, lastFFT)
+}
+
 function setStatusBadge(value: string) {
-  stage.status = Array.from(value.trim()).slice(0, 28).join('') || 'SANDBOX'
-  statusInput.value = stage.status
+  setTelemetry({ badge: value })
+}
+
+function setShellFooter(id: ShellId, value: string | null) {
+  if (!LEVELS.some(level => level.id === id)) throw RangeError('Unknown shell')
+  if (value === null) delete stage.footers[id]
+  else stage.footers[id] = value
+  draw(position, lastFFT)
+}
+
+function setSceneHandler(scene: number, handler: SceneHandler | null) {
+  if (!Number.isInteger(scene) || scene < 1) throw RangeError('Invalid scene number')
+  if (handler) stage.handlers.set(scene, handler)
+  else stage.handlers.delete(scene)
   draw(position, lastFFT)
 }
 
@@ -230,7 +250,11 @@ function setAvatar(next: AvatarPreview | null) {
     throw RangeError('Invalid avatar mode or view')
   }
   if (next?.tintColor && !CSS.supports('color', next.tintColor)) throw RangeError('Invalid avatar tint')
-  stage.avatar = next ? { ...next } : null
+  const quality = avatarQuality(next?.quality)
+  stage.avatar = next ? { ...next, quality } : null
+  qualityInput.parentElement!.hidden = !next
+  qualityInput.value = String(quality)
+  byId('quality-value').textContent = quality.toFixed(2)
   modeInput.value = next?.mode ?? ''
   viewInput.disabled = !next
   if (next) viewInput.value = next.view
@@ -251,7 +275,7 @@ function avatarFromURL() {
   const preview: AvatarPreview = {
     mode, view: (params.get('view') ?? 'all3') as AvatarView,
     scanProgress: numeric('scan'), assembleProgress: numeric('assemble'), glitch: numeric('glitch'),
-    scanDirection,
+    scanDirection, quality: numeric('quality'),
     tintColor: params.get('tint') || undefined,
   }
   return preview
@@ -265,10 +289,13 @@ function effectsPanel() {
   modeInput.onchange = viewInput.onchange = () => setAvatar(modeInput.value ? {
     ...stage.avatar, mode: modeInput.value as AvatarMode, view: viewInput.value as AvatarView,
   } : null)
+  qualityInput.oninput = () => {
+    if (stage.avatar) setAvatar({ ...stage.avatar, quality: qualityInput.valueAsNumber })
+  }
   for (const name of Object.keys(themes)) themeInput.add(new Option(name, name))
   themeInput.onchange = () => setTheme(themeInput.value as ThemeName)
   statusInput.oninput = () => {
-    stage.status = statusInput.value.trim() || 'SANDBOX'
+    stage.telemetry = patchTelemetry(stage.telemetry, { badge: statusInput.value })
     draw(position, lastFFT)
   }
   statusInput.onchange = () => setStatusBadge(statusInput.value)
@@ -294,7 +321,8 @@ function effectsPanel() {
   byId('reset').onclick = () => {
     if (stage.avatar) setAvatar(null)
     if (stage.theme !== 'sandbox') setTheme('sandbox')
-    if (stage.status !== 'SANDBOX') setStatusBadge('SANDBOX')
+    stage.footers = {}
+    setTelemetry(defaults)
     if (stage.depth !== null) setZoomDepth(null)
     setEffects(defaultFX)
   }
@@ -360,11 +388,13 @@ function bind() {
 // Explicit render() never reads a preview track. Pass fftAt(t) to opt into it.
 const api = {
   canvas, setScale, setEffects, setHUD, loadAudio, seek: seekTo,
-  setTheme, setStatusBadge, setZoomDepth, setFloatingWindows, lyricAt,
+  setTheme, setStatusBadge, setTelemetry, setShellFooter, setZoomDepth, setFloatingWindows,
+  lyricAt, sceneAt, setSceneHandler,
   avatarRenderer: stage.avatarRenderer, setAvatar,
   get avatar() { return stage.avatar ? { ...stage.avatar } : null },
   get theme() { return stage.theme },
-  get statusBadge() { return stage.status },
+  get telemetry() { return stage.layoutAt(position).telemetry },
+  get statusBadge() { return api.telemetry.badge },
   layoutAt: (t: number) => stage.layoutAt(t),
   fftAt: (t: number) => audio?.fftAt(t),
   get time() { return position },

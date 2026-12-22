@@ -1,11 +1,12 @@
-import cues from '../data/lyrics.json'
+import cues from '../data/lyrics.json' with { type: 'json' }
 
 type Cue = Readonly<{ time: number; end: number; scene: number; text: string }>
 export function lyricTrack(lines: readonly Cue[]) {
   let end = 0
   const track = lines.map((line, i) => {
     if (!Number.isFinite(line.time) || !Number.isFinite(line.end) ||
-        line.time < end || line.end <= line.time || typeof line.text !== 'string') {
+        line.time < end || line.end <= line.time || typeof line.text !== 'string' ||
+        !Number.isInteger(line.scene) || line.scene < 1) {
       throw Error('Invalid or overlapping lyric at index ' + i)
     }
     end = line.end
@@ -26,3 +27,13 @@ export function lyricTrack(lines: readonly Cue[]) {
 
 export const lyricAt = lyricTrack(cues)
 export const lyricCount = cues.length
+
+// A cut belongs to the incoming act. Gaps silence the lyrics, not the stage.
+const starts = cues.flatMap(({ scene, time }, i) =>
+  i > 0 && scene === cues[i - 1].scene ? [] : [{ scene, start: i === 0 ? 0 : time }]).reverse()
+
+export function sceneAt(t: number) {
+  if (!Number.isFinite(t) || t < 0) throw RangeError('Expected non-negative seconds')
+  const { scene, start } = starts.find(entry => t >= entry.start) ?? { scene: 1, start: 0 }
+  return { t, scene, start, localTime: t - start, lyric: lyricAt(t) }
+}
