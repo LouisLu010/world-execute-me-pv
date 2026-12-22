@@ -4,7 +4,8 @@ import { parseArgs } from 'node:util'
 import { chromium } from '@playwright/test'
 import { preview } from 'vite'
 
-const previewOptions = ['mode', 'view', 'theme', 'status', 'scan', 'direction', 'quality', 'assemble', 'glitch', 'tint', 'tilt']
+const previewOptions = ['monitor', 'stage', 'ops', 'overflow', 'drm', 'kvHit',
+  'mode', 'view', 'theme', 'status', 'scan', 'direction', 'quality', 'assemble', 'glitch', 'tint', 'tilt']
 const { values } = parseArgs({
   options: {
     start: { type: 'string', default: '0' },

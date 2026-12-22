@@ -67,7 +67,7 @@ u { color: var(--mint); text-underline-offset: 4px }
 .resolution { border: 1px solid #8faeaa; border-radius: 6px }
 .resolution button { padding: 0 1.15em; height: 2.08em }
 #effects { border-inline: 1px solid var(--line); padding: 0 var(--gap); border-radius: 0 }
-#effects[aria-expanded="true"] { color: var(--mint) }
+#monitor[aria-pressed="true"], #effects[aria-expanded="true"] { color: var(--mint) }
 #panel, #notice {
   position: absolute; right: var(--gap); bottom: calc(100% + 1rem); padding: 1.2em;
   background: #081816; border: 1px solid #608e80; box-shadow: 0 8px 30px #000a;
@@ -86,9 +86,9 @@ u { color: var(--mint); text-underline-offset: 4px }
   .resolution button { padding: 0 .8em }
 }
 @media (max-width: 700px) {
-  .controls { display: grid; grid-template-columns: 1fr auto auto auto; gap: .8em }
+  .controls { display: grid; grid-template-columns: 1fr repeat(4, auto); gap: .8em }
   .transport { grid-column: span 2 }
-  #time { grid-column: span 2; padding-inline: 0; border: none; justify-self: end }
+  #time { grid-column: span 3; padding-inline: 0; border: none; justify-self: end }
   #load { font-size: .86rem; padding: 0 .4em; gap: .25em }
   .resolution button { padding: 0 .6em }
   #effects { gap: .35em; padding: 0 .6em }

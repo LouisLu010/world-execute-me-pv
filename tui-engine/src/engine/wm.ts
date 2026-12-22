@@ -22,23 +22,23 @@ export function checkDepth(depth: number) {
 }
 
 // Reveal the innermost shell first. Every new parent moves all its children inward.
-function containers(progress: number[]) {
+function containers(progress: number[], width: number) {
   let inset = 0
   const layers = []
   for (let i = LEVELS.length - 1; i >= 0; i--) {
     const opacity = clamp(progress[i])
     if (opacity === 0) continue
     const x = 22 + 66 * inset, y = 76 + 58 * inset
-    const bounds = { x, y, w: WIDTH - x * 2, h: LYRIC_Y - 16 - 58 * inset - y }
+    const bounds = { x, y, w: width - x * 2, h: LYRIC_Y - 16 - 58 * inset - y }
     layers.push({ ...LEVELS[i], level: i + 1, bounds, opacity })
     inset += opacity
   }
   return { layers, inset }
 }
 
-function insetTile(box: Rect, depth: number) {
+function insetTile(box: Rect, depth: number, width: number) {
   const dx = depth * 66, dy = depth * 58
-  const sx = 1 - 2 * dx / (workspace.w + GAP), sy = 1 - 2 * dy / (workspace.h + GAP)
+  const sx = 1 - (2 * dx + WIDTH - width) / (workspace.w + GAP), sy = 1 - 2 * dy / (workspace.h + GAP)
   return {
     x: workspace.x + dx + (box.x - workspace.x) * sx,
     y: workspace.y + dy + (box.y - workspace.y) * sy,
@@ -186,7 +186,7 @@ export class TilingWM {
     return this
   }
 
-  at(t: number, depthOverride: number | null = null) {
+  at(t: number, depthOverride: number | null = null, width = WIDTH) {
     if (depthOverride !== null) checkDepth(depthOverride)
     const progress = LEVELS.map((_, i) => Number(i < (depthOverride ?? 0)))
     let current = this.events[0]
@@ -200,7 +200,7 @@ export class TilingWM {
       }
       current = e
     }
-    const { layers, inset } = containers(progress)
+    const { layers, inset } = containers(progress, width)
     const windows: WindowPose[] = []
     for (const { id, born, closed, start, steps } of this.tracks) {
       if (t < born || t >= closed + 1.2) continue
@@ -216,7 +216,7 @@ export class TilingWM {
         bounds.h += step.delta.h * k
         alpha += step.alpha * k
       }
-      windows.push({ id, bounds: start.floating || !inset ? bounds : insetTile(bounds, inset),
+      windows.push({ id, bounds: start.floating || (!inset && width === WIDTH) ? bounds : insetTile(bounds, inset, width),
         opacity: clamp(alpha), floating: start.floating,
         active: t < closed, focused: id === current.focus && t < closed })
     }

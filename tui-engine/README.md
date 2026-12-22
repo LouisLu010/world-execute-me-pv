@@ -20,6 +20,62 @@ npm run dev
 - 将本地 MP3 拖入页面，或点击 browse。音频只在浏览器内解码，加载后回到零秒，时间轴长度随音频变化。启动时自动解码 `public/bgm.mp3`（如存在），按播放键后才出声。拖入音频优先于自动加载。使用 `/?bgm=0` 跳过自动加载。播放长音轨时，16 秒演示结束后恢复四窗，方便继续检查歌词和频谱，节拍事件不自动跟随歌曲 BPM。
 - 未加载音频时展示有种子的节拍频谱。加载后将音频解码到 48 kHz，按声道平均，以当前采样点为中心取 4096 点 Hann 窗，边界补零，实时计算 2048 个线性频点。频谱面板按对数频带取峰值，低频也会调制甜甜圈管径。
 
+## Monitor 验收画面
+
+运行开发服务后打开 [监视器预览](http://localhost:5173/?monitor=1&t=36.2&scale=2)。也可在默认页面的第 0 秒点击底部 **Monitor**，在当前音轨上直达 36.2 秒的验收画面。其他时刻切换保留播放位置。再点一次回到原画面。脚本调用 `pv.setMonitor(true)` 只切换视图，不改变时间。
+
+画面包含双曲线吞吐图、8×12 分片热力图、Top-5 候选、模拟 Agent 追踪流和单元断言。面板数据、进程名与追踪文案均为剧情示例，不读取系统日志或调用推理服务。顶栏迷你波形是当前 FFT 频带的镜像振幅。音频参与热力图、概率和 OPS 的动态效果。
+
+```sh
+npm run build
+npm run frames -- --monitor 1 --start 2172 --count 1 --scale 2 --out frames/monitor
+```
+
+第 2172 帧即 36.2 秒。浏览器的 `hud=0`、脚本的 `setHUD(false)` 和 PNG 导出只隐藏 Canvas 外的调试控件。顶栏、分词栏与 OPS 属于成片。在桌面屏震、色散、辉光与透视之后按原生像素绘制，再叠加扫描线、暗角与反色。
+
+### 全局仪表接口
+
+```js
+const pv = window.pv
+pv.setStage('02 / INFERENCE')
+pv.setTelemetry({ drm: 'LOCKED', kvHit: '98.4%' })
+pv.setOpsFeed(['FLASH_ATTN', 'KV_LOAD', 'DRM_CHECK', 'EPIPE', 'PIN_PAGE', 'PTRACE', 'FREE_PAGE'])
+pv.render(36.2, { bins: pv.fftAt(36.2) })
+```
+
+- `setStage(label)` 设置阶段，空字符串恢复按幕编号显示的默认阶段。可在第五幕中单独切换到 `06 / RELEASE`，无需改动歌词幕号。`drm` 和 `kvHit` 省略时沿用旧值，传空字符串可隐藏。Monitor 默认补全这两个字段。
+- `setOpsFeed(ops, activeIndex?)` 自动打开右栏，指定从零开始的索引可锁定一行。省略索引时按时间滚动，低频驱动亮度与行内位移。传空数组关闭并清空自定义列表。用 **FX → SYSCALL / OPS** 或 `setOpsVisible(true | false)` 可保留列表来回切换，传 `null` 恢复随场景自动开关。默认仅 Monitor 显示。开启时右侧留出 148 个逻辑像素，平铺窗口与容器在剩余宽度内重新布局。
+- `pv.tokensAt(t)` 返回当前歌词、分词、词索引、连续游标和模拟 ID。使用词形切分和稳定散列模拟 BPE，未接入模型词表。现有歌词只提供句级时间和部分节拍，当前词按句内词长和标点权重估算。歌词间隙清空，ID 随游标滚动。默认 panic 主题改为十六进制溢出流，`pv.setTokenOverflow(true | false | null)` 可强制打开、关闭或恢复自动。
+- `setSceneHandler` 的每帧返回值还可包含 `stage`、`ops: { ops, activeIndex? }` 和 `tokenOverflow`。URL 支持 `monitor=1`、`stage`、`drm`、`kvHit`、`ops=0|1`、`overflow=0|1`。导出脚本支持同名参数，如 `--stage "06 / RELEASE" --ops 1 --overflow 1`。
+
+### 复用微组件
+
+从 `src/components/TelemetryWidgets.ts` 导入。每个函数接受 `(ctx, { x, y, w, h }, opts)`，自动按窗格裁剪并恢复绘图状态。`opts.t` 为绝对时间或幕内秒数，`opts.ink` 可传当前主题色板。组件按本帧数据绘制，无累积历史。回调也要从传入的时间或固定种子计算。
+
+```ts
+import { drawMetricChart, drawMatrixHeatmap, drawProbBars,
+  drawReasoningTrace, drawUnitChecklist } from './components/TelemetryWidgets'
+
+// 每次调用传入目标窗格的独立 rect。以下五例分别展示各自的 opts。
+drawMetricChart(ctx, chartRect, { t, unit: 'tok/s', seconds: 12, smooth: true,
+  series: [
+    { label: 'decode', values: s => 112 + 14 * Math.sin(3 * s), alertAbove: 124 },
+    { label: 'prefill', values: [48, 55, 52, 63, 57] },
+  ] })
+drawMatrixHeatmap(ctx, matrixRect, { t, rows: 8, cols: 12,
+  cell: (r, c, s) => c > r ? { color: '#182a28', text: '×' } : (1 + Math.cos(s + r + c)) / 2 })
+drawProbBars(ctx, barsRect, { t, precision: 3,
+  items: [{ label: 'A', value: 0.82 }, { label: 'B', value: 0.18 }] })
+drawReasoningTrace(ctx, traceRect, { t, entries: [
+  { at: 3, kind: 'tool_call', message: 'world.inspect()', details: ['objects = 2'], collapsed: t < 4 },
+] })
+drawUnitChecklist(ctx, checksRect, { t, items: [
+  { at: 1, code: 'assert rank(K) == 96', status: 'PASS', indent: 1, durationMs: 1.6 },
+] })
+```
+
+折线支持静态序列或按采样时刻计算的函数、独立阈值及自定纵轴。热力图数值映射到 0–1，非有限值自动标红，可按格覆盖 `text`、`color`、`textColor`。概率条默认高亮最大值，支持函数、显式 `selected` 与 0–6 位小数。追踪和断言按 `at` 显示，折叠状态由 `collapsed` 控制。完整可运行示例位于 `src/demo/monitor.ts`。
+
 ## 白龙娘角色预览
 
 打开 **FX → Avatar**，在 `blueprint`、`braille`、`glitchRed`、`particles` 之间切换。`View` 选择视角，`Theme` 选择色板。点击画布收起面板，拖动时间轴检查任意帧。角色模式单独放大 02 窗格，保留顶栏、歌词和后期，暂时隐藏其他窗格。选择 `Demo` 或调用 `pv.setAvatar(null)` 恢复原布局。
@@ -121,7 +177,7 @@ pv.seek(39)
 ]
 ```
 
-`pv.lyricAt(t)` 返回匹配 `time <= t < end` 的句子和从零开始的 `index`。未命中任何条目的时间间隙返回 `null`，字幕栏保留，旧句清空。有时间标记的间奏说明照常显示。加载时拒绝逆序、重叠或空时段。歌词栏占画布底部 78 个逻辑像素，文字和句内进度由 `t` 直接决定。所有平铺窗、外层容器、自由浮窗都在它上方裁切。隐藏 HUD 时字幕仍在。透视和屏震只移动歌词上方的桌面，字幕仍参与扫描线、色散、辉光、暗角与反色合成。
+`pv.lyricAt(t)` 返回匹配 `time <= t < end` 的句子和从零开始的 `index`。未命中任何条目的时间间隙返回 `null`，字幕栏保留，旧句清空。有时间标记的间奏说明照常显示。加载时拒绝逆序、重叠或空时段。歌词栏占画布底部 78 个逻辑像素，文字和句内进度由 `t` 直接决定。所有平铺窗、外层容器、自由浮窗都在它上方裁切。隐藏 HUD 时字幕仍在。透视和屏震只移动主桌面，固定仪表层仍参与扫描线、暗角与反色合成。
 
 在 FX 面板选择主题、修改状态、固定容器层数，或调用下列接口。主题和徽章独立设置，切换主题保留当前文案。设置会持续生效，编排分镜时请从目标时间计算对应参数，避免依赖前一帧的设置。
 
@@ -188,7 +244,7 @@ pv.renderFrame(360, fft) // 同一个时间点
 
 | 接口 | 约定 |
 | --- | --- |
-| `render(t, fftData?)` | 非负秒数，允许任意顺序。省略 FFT 始终使用演示信号。输入建议为 `Uint8Array(2048)`，0 至 255 对应 −60 至 0 dB，频率从 DC 到 24 kHz 之前。传全零数组得到静音频谱。 |
+| `render(t, fftData?)` | 非负秒数，允许任意顺序。省略 FFT 始终使用演示信号。输入可为 `Uint8Array(2048)` 或 `{ bins: Uint8Array(2048) }`，0 至 255 对应 −60 至 0 dB，频率从 DC 到 24 kHz 之前。传全零数组得到静音频谱。 |
 | `renderFrame(n, fftData?)` | 帧号必须是非负安全整数。该接口直接计算 `n / 60`。 |
 | `loadAudio(file)`, `fftAt(t)`, `seek(t)` | 等待文件解码后按时间查询 FFT。`seek` 会读取当前音频并将时间约束在预览区间内。 |
 | `setScale(1 \| 2)`, `setHUD(visible)` | 调整原生像素尺寸，控制 Canvas 外的 DOM。无论 HUD 是否显示，导出始终只读 Canvas。 |
@@ -208,6 +264,7 @@ tui-engine/
 ├── src/
 │   ├── main.ts / style.css
 │   ├── data/lyrics.json  歌词时间区间
+│   ├── components/TelemetryWidgets.ts  五种仪表组件
 │   ├── engine/
 │   │   ├── AvatarRenderer.ts  角色绘制、扫描、撕裂和粒子投影
 │   │   ├── avatarSource.ts    裁切、去底、梯度、目标点采样
@@ -216,12 +273,15 @@ tui-engine/
 │   │   ├── grid.ts       字符网格和文本
 │   │   ├── wm.ts         BSP 树和弹簧轨道
 │   │   ├── lyrics.ts     歌词校验、五幕切点和时间查询
+│   │   ├── instruments.ts  阶段、FFT 迷你波形、分词与 OPS
 │   │   ├── telemetry.ts  顶栏遥测和告警
 │   │   ├── theme.ts      五套色板和明暗渐变
 │   │   ├── floating.ts   独立浮窗运动轨迹
 │   │   ├── audio.ts      PCM 解码、FFT
 │   │   └── math.ts       帧率、时码、PRNG、解析弹簧
 │   └── demo/
+│       ├── monitor.ts     监视器示例与模拟数据
+│       ├── chrome.ts      共用窗格边框及标题
 │       ├── avatarPreview.ts   02 号窗格角色预览
 │       ├── timeline.ts   时间事件和频带
 │       ├── scene.ts      状态栏、边框、窗口合成
@@ -229,6 +289,7 @@ tui-engine/
 │       └── torus.ts      三维圆环距离场、法线光照、ASCII 映射
 └── tests/
     ├── avatar.spec.ts
+    ├── monitor.spec.ts
     ├── stage.spec.ts
     ├── browser.spec.ts
     └── wm.spec.ts
@@ -262,5 +323,7 @@ const layout = wm.at(4.075)
 角色测试读取仓库的 1536×1024 设定图，检查白衣和发丝保留、裁切、盲文位序、加载失败及图层裁剪。通过生产入口的 FX 控件遍历 4 种模式、5 个视角和 sandbox / panic 两种主题的 40 组 4K 画面，另比较切换模式后乱序与反向采样的完整帧，检查 1080p 和 4K 下字幕栏不受透视和屏震位移影响。
 
 `tests/stage.spec.ts` 验证正式音轨从第 0 帧就绪、五幕边界、跨幕反向跳转、局部告警与两层底栏、4K 渐隐、质量调节和脉冲撕裂。
+
+`tests/monitor.spec.ts` 检查每句分词复原、HUD 切换、五个窗格、真实音轨与 FFT 输入、溢出字节、反向跳转，以及两种分辨率下三条固定仪表区域与镜头变换的隔离。
 
 像素一致性的前提是相同的浏览器版本、字体、渲染环境、代码、分辨率、后期参数、时间与 FFT 输入。建议离线批次固定 Chromium 版本和依赖锁文件。中文优先使用系统的 Noto Sans Mono CJK SC 或微软雅黑。不同系统的字体光栅化、Canvas 滤镜和音频解码可能有差异。60 fps 是采样和编码规格，实际预览速度取决于设备。

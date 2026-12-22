@@ -7,6 +7,7 @@ import { DURATION } from './demo/timeline'
 import { themes, type ThemeName } from './engine/theme'
 import { checkDepth, LEVELS, type ShellId } from './engine/wm'
 import { lyricAt, sceneAt } from './engine/lyrics'
+import { tokensAt } from './engine/instruments'
 import type { FloatingWindow } from './engine/floating'
 import { defaults, patchTelemetry, type Telemetry } from './engine/telemetry'
 import { avatarQuality, modes, views, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
@@ -205,6 +206,37 @@ function setTelemetry(patch: Partial<Telemetry>) {
   draw(position, lastFFT)
 }
 
+function setStage(label: string) {
+  stage.label = label.trim()
+  draw(position, lastFFT)
+}
+
+function setOpsVisible(visible: boolean | null) {
+  stage.opsVisible = visible
+  byId<HTMLInputElement>('ops').checked = stage.layoutAt(position).ops
+  draw(position, lastFFT)
+}
+
+function setOpsFeed(ops: readonly string[], activeIndex?: number) {
+  if (activeIndex !== undefined && (!Number.isInteger(activeIndex) || activeIndex < 0 || activeIndex >= ops.length)) {
+    throw RangeError('Invalid OPS index')
+  }
+  stage.feed = ops.length ? { ops: [...ops], activeIndex } : undefined
+  setOpsVisible(ops.length > 0)
+}
+
+function setTokenOverflow(value: boolean | null) {
+  stage.tokenOverflow = value
+  draw(position, lastFFT)
+}
+
+function setMonitor(enabled: boolean) {
+  stage.monitor = enabled
+  byId('monitor').setAttribute('aria-pressed', String(enabled))
+  byId<HTMLInputElement>('ops').checked = stage.layoutAt(position).ops
+  draw(position, lastFFT)
+}
+
 function setStatusBadge(value: string) {
   setTelemetry({ badge: value })
 }
@@ -251,6 +283,7 @@ function setAvatar(next: AvatarPreview | null) {
   }
   if (next?.tintColor && !CSS.supports('color', next.tintColor)) throw RangeError('Invalid avatar tint')
   const quality = avatarQuality(next?.quality)
+  if (stage.monitor && next) setMonitor(false)
   stage.avatar = next ? { ...next, quality } : null
   qualityInput.parentElement!.hidden = !next
   qualityInput.value = String(quality)
@@ -318,7 +351,15 @@ function effectsPanel() {
     label.append(slider, out)
     byId('sliders').append(label)
   }
+  const opsInput = byId<HTMLInputElement>('ops')
+  opsInput.onchange = () => setOpsVisible(opsInput.checked)
   byId('reset').onclick = () => {
+    stage.label = ''
+    stage.feed = undefined
+    stage.opsVisible = null
+    stage.tokenOverflow = null
+    stage.telemetry = { ...defaults }
+    setMonitor(false)
     if (stage.avatar) setAvatar(null)
     if (stage.theme !== 'sandbox') setTheme('sandbox')
     stage.footers = {}
@@ -345,6 +386,11 @@ function bind() {
   byId('next').onclick = () => step(1)
   byId('hd').onclick = () => setScale(1)
   byId('uhd').onclick = () => setScale(2)
+  byId('monitor').onclick = () => {
+    togglePanel(false)
+    setMonitor(!stage.monitor)
+    if (stage.monitor && !playing && position === 0) seekTo(duration > 36.2 ? 36.2 : Math.min(6, duration / 2))
+  }
   byId('effects').onclick = () => togglePanel(Boolean(panel.hidden))
   byId('hide').onclick = () => setHUD(false)
   canvas.onclick = () => hud.hidden ? setHUD(true) : togglePanel(false)
@@ -367,7 +413,7 @@ function bind() {
   }
   window.onkeydown = event => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.target === statusInput || event.target instanceof HTMLSelectElement) {
+    if (event.target === statusInput || event.target === byId('ops') || event.target instanceof HTMLSelectElement) {
       if ((event.code === 'Enter' || event.code === 'Escape') && event.target instanceof HTMLElement) event.target.blur()
       return
     }
@@ -386,10 +432,12 @@ function bind() {
 }
 
 // Explicit render() never reads a preview track. Pass fftAt(t) to opt into it.
+type FFTData = Uint8Array | { bins: Uint8Array }
 const api = {
   canvas, setScale, setEffects, setHUD, loadAudio, seek: seekTo,
   setTheme, setStatusBadge, setTelemetry, setShellFooter, setZoomDepth, setFloatingWindows,
-  lyricAt, sceneAt, setSceneHandler,
+  lyricAt, sceneAt, setSceneHandler, tokensAt, setStage, setOpsFeed, setOpsVisible, setTokenOverflow, setMonitor,
+  get monitor() { return stage.monitor },
   avatarRenderer: stage.avatarRenderer, setAvatar,
   get avatar() { return stage.avatar ? { ...stage.avatar } : null },
   get theme() { return stage.theme },
@@ -400,11 +448,11 @@ const api = {
   get time() { return position },
   get playing() { return playing },
   get duration() { return duration },
-  render(t: number, fftData?: Uint8Array) {
+  render(t: number, fftData?: FFTData) {
     pause()
-    return draw(t, fftData)
+    return draw(t, fftData && 'bins' in fftData ? fftData.bins : fftData)
   },
-  renderFrame(n: number, fftData?: Uint8Array) {
+  renderFrame(n: number, fftData?: FFTData) {
     if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Expected non-negative frame index')
     return api.render(n / FPS, fftData)
   },
@@ -425,7 +473,9 @@ async function init() {
   effectsPanel()
   ruler()
   bind()
-  const requestedTime = params.has('t') ? Math.max(0, Number(params.get('t')) || 0) : position
+  const monitor = params.get('monitor') === '1'
+  const requestedTime = params.has('t') ? Math.max(0, Number(params.get('t')) || 0)
+    : monitor ? (params.get('bgm') === '0' ? 6 : 36.2) : position
   position = Math.min(requestedTime, duration)
   const theme = params.get('theme') as ThemeName | null
   if (theme) setTheme(theme)
@@ -433,6 +483,13 @@ async function init() {
   if (params.has('tilt')) setEffects({ tilt3D: Number(params.get('tilt')) })
   const avatar = avatarFromURL()
   if (avatar) setAvatar(avatar)
+  if (monitor) setMonitor(true)
+  if (params.has('stage')) setStage(params.get('stage')!)
+  if (params.has('ops')) setOpsVisible(params.get('ops') !== '0')
+  if (params.has('overflow')) setTokenOverflow(params.get('overflow') === '1')
+  if (params.has('drm') || params.has('kvHit')) {
+    setTelemetry({ drm: params.get('drm') ?? undefined, kvHit: params.get('kvHit') ?? undefined })
+  }
   configured = true
   setScale(scale)
   await autoLoad(requestedTime)
