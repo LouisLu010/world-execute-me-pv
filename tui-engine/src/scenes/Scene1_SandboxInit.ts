@@ -1,7 +1,7 @@
 import { drawMatrixHeatmap, drawMetricChart, drawReasoningTrace, drawUnitChecklist } from '../components/TelemetryWidgets'
-import { BOOT_END, DROP, EDIT, ENTER, EXPAND, GATHER, LOAD, PROTECT, READY, SAVE } from '../data/scene1'
+import { BOOT_END, CALIBRATION, DROP, EDIT, ENTER, EXPAND, GATHER, LOAD, PROTECT, READY, SAVE, SIGIL } from '../data/scene1'
 import { frame } from '../demo/chrome'
-import type { AvatarRenderer } from '../engine/AvatarRenderer'
+import type { AvatarPreview, AvatarRenderer } from '../engine/AvatarRenderer'
 import { text, type Context } from '../engine/grid'
 import { HEADER_H } from '../engine/instruments'
 import { clamp, pad, spring, timecode } from '../engine/math'
@@ -199,7 +199,7 @@ function blueprint(p: Pane) {
 }
 
 type Log = [at: number, message: string, color?: string]
-function logs(ctx: Context, box: Rect, ink: Palette, t: number, entries: Log[], font: number) {
+function logs(ctx: Context, box: Rect, ink: Palette, t: number, entries: Log[], font: number, fadeEdges = false) {
   const pitch = Math.round(font * 1.58)
   const capacity = Math.floor(box.h / pitch)
   if (!capacity) return
@@ -209,8 +209,14 @@ function logs(ctx: Context, box: Rect, ink: Palette, t: number, entries: Log[], 
   ctx.beginPath()
   ctx.rect(box.x, box.y, box.w, pitch * capacity)
   ctx.clip()
+  const opacity = ctx.globalAlpha
   visible.forEach(([at, message, color], i) => {
     const y = box.y + Math.round((i + 0.5 - scroll) * pitch)
+    if (fadeEdges) {
+      // Fade rolling rows before any glyph crosses the scissor, even mid-step.
+      const margin = Math.min(y - box.y, box.y + pitch * capacity - y)
+      ctx.globalAlpha = opacity * clamp((margin - font * 0.55) / 4)
+    }
     text(ctx, timecode(at), box.x, y, font - 2, ink.line)
     text(ctx, message, box.x + font * 5.4, y, font, color ?? ink.dim)
   })
@@ -292,8 +298,8 @@ function metrics({ ctx, ink, w, h, t, energy }: Pane) {
     entries.push([DROP + i * tick, '#' + String(i).padStart(4, '0') + '  ' + lines[i % lines.length],
       i === next ? ink.mint : i % 4 ? ink.dim : ink.cyan])
   }
-  logs(ctx, { x: 19, y: height + 12, w: w - 38, h: h - height - 21 }, ink, t, entries,
-    Math.min(18, Math.floor((w - 38) / 36)))
+  logs(ctx, { x: 19, y: height + 12, w: w - 38, h: h - height - 27 }, ink, t, entries,
+    Math.min(18, Math.floor((w - 38) / 36)), true)
 }
 
 export function equalizerAt(bands: readonly number[]) {
@@ -325,26 +331,111 @@ function equalizer({ ctx, ink, bands, w, h }: Pane) {
   })
 }
 
-function portrait(p: Pane) {
+type EntityShot = {
+  badge: string; label: string; camera: AvatarPreview; flash?: number
+}
+
+// Absolute cuts, including the final hold through the 29.0s gather. No playback state.
+export function entityShotAt(t: number, width: number): EntityShot {
+  if (t < SIGIL) {
+    const k = ease(ramp(t, DROP, SIGIL))
+    return { badge: 'BRAILLE', label: '01 / IRIS LOCK', camera: {
+      view: 'front', mode: 'braille', crop: 'eyes', zoom: 1.05 + 0.13 * k, panX: width * (k - 0.5) * 0.08,
+    } }
+  }
+  if (t < EXPAND) {
+    const k = ramp(t, SIGIL, EXPAND)
+    return { badge: 'BLUEPRINT', label: k < 0.58 ? '02 / HORN ARRAY' : '02 / OPENAI SIGIL', camera: {
+      view: 'front', mode: 'blueprint', crop: 'sigil',
+      zoom: 1 + 0.44 * ease(k), panX: width * 0.22 * ease(k),
+      panY: width * (1 + 0.44 * ease(k)) * (-0.24 + 0.41 * k), scanProgress: 0.09 + 0.76 * k,
+    } }
+  }
+  if (t < CALIBRATION[0]) {
+    const k = ease(ramp(t, EXPAND, CALIBRATION[0]))
+    return { badge: 'FUSION', label: '03 / WING SPAN', camera: {
+      view: 'front', mode: 'braille', crop: 'wings', tiltDeg: -4, zoom: 1.25 - 0.25 * k, overlayBlueprint: 0.35,
+    } }
+  }
+  const index = CALIBRATION.filter(cut => t >= cut).length - 1
+  const view = (['front', 'side', 'back', 'front'] as const)[index]
+  const elapsed = t - CALIBRATION[index]
+  return {
+    badge: 'CALIBRATE', label: '04 / ' + view.toUpperCase(),
+    camera: { view, mode: 'blueprint', crop: 'full' },
+    flash: t < CALIBRATION[index] + 0.12 ? elapsed / 0.12 : undefined,
+  }
+}
+
+const traces = [
+  [DROP, 'thought', 'world online. awaiting user input.'],
+  [16.7, 'audio.fft', 'synced (120 bpm)'],
+  [18.6, 'world.mesh', 'terrain streaming'],
+  [20.5, 'vision.feed', 'locking target'],
+  [22.4, 'kv_cache', 'warming up...'],
+  [24.3, 'rig.wings', 'flight surfaces mapped'],
+  [26.2, 'pose.sync', 'calibrating projections'],
+  [28.1, 'status', 'ready for inference'],
+] as const
+
+function agentTrace({ ctx, w, h, ink, t }: Pane) {
+  const row = traces.filter(([at]) => at <= t).length - 1
+  const k = row === 0 ? 1 : ease(ramp(t, traces[row][0], traces[row][0] + 0.2))
+  line(ctx, 0, h - 49, w, 49, ink.title)
+  text(ctx, 'agent.trace', 20, h - 24, 17, ink.mint, true)
+  line(ctx, 148, h - 36, 1, 24, ink.divider)
+  function entry(index: number, alpha: number, offset: number) {
+    if (alpha <= 0) return
+    const [at, name, message] = traces[index]
+    const y = Math.round(h - 24 + offset)
+    ctx.save()
+    ctx.globalAlpha *= alpha
+    text(ctx, at.toFixed(1) + 's', 165, y, 16, ink.dim)
+    text(ctx, '> ' + name + ':', 233, y, 17, ink.cyan)
+    text(ctx, message, 244 + ctx.measureText('> ' + name + ':').width, y, 17, ink.frost)
+    ctx.restore()
+  }
+  entry(row - 1, clamp(1 - 1.6 * k), -21 * k)
+  entry(row, clamp(1.6 * k - 0.6), 21 * (1 - k))
+}
+
+function entity(p: Pane, shot: EntityShot) {
   const { ctx, avatar, t, w, h, energy, ink } = p
-  reticle(p)
-  const pitch = Math.min(20, Math.floor((w - 40) / 35))
-  avatar.draw(ctx, { x: 0, y: 0, w, h: h - 31 }, {
-    mode: 'braille', view: 'portrait', quality: 1, t, audioEnergy: energy,
-  })
-  text(ctx, 'ID   /   ME', 24, 26, 17, ink.cyan, true)
-  text(ctx, 'U+2800..28FF', w - 24, 26, 16, ink.dim, false, 'right')
+  const { label, camera, flash } = shot
+  const aperture = { x: 48, y: 37, w: w - 96, h: h - 100 }
+  reticle({ ...p, h: h - 49 })
+  avatar.draw(ctx, aperture, { ...camera, t, audioEnergy: energy })
+  text(ctx, label, 45, 19, 16, ink.cyan, true)
+  const readout = camera.scanProgress !== undefined ? 'SCAN ' + pad(Math.round(camera.scanProgress * 100)) + '%'
+    : camera.zoom ? 'ZOOM ' + camera.zoom.toFixed(2) + 'x' : 'POSE / ' + camera.view.toUpperCase()
+  text(ctx, readout, w - 45, 19, 16, ink.dim, false, 'right')
   for (const side of [-1, 1]) {
-    const x = w / 2 + side * Math.min(w * 0.32, (h - 30) * 0.76)
-    for (const y of [26, h - 72]) {
+    const x = side < 0 ? 42 : w - 42
+    for (const y of [34, h - 60]) {
       line(ctx, x, y, -side * 25, 2, ink.line)
-      line(ctx, x, y, 2, y === 26 ? 25 : -25, ink.line)
+      line(ctx, x, y, 2, y === 34 ? 20 : -20, ink.line)
     }
   }
-  line(ctx, 0, h - 49, w, 49, ink.title)
-  drawReasoningTrace(ctx, { x: 20, y: h - 40, w: w - 40, h: 40 }, {
-    t, ink, fontSize: pitch, entries: [{ at: DROP, kind: 'thought', message: 'world online. awaiting user input.' }],
-  })
+  if (flash !== undefined) {
+    const y = aperture.y + aperture.h * flash
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(aperture.x, aperture.y, aperture.w, aperture.h)
+    ctx.clip()
+    const trail = ctx.createLinearGradient(0, y - 42, 0, y)
+    trail.addColorStop(0, 'transparent')
+    trail.addColorStop(1, ink.cyan)
+    ctx.fillStyle = trail
+    ctx.globalAlpha *= 0.36
+    ctx.fillRect(aperture.x, y - 42, aperture.w, 42)
+    ctx.restore()
+    ctx.save()
+    ctx.shadowColor = ink.cyan
+    ctx.shadowBlur = 9
+    line(ctx, aperture.x, y, aperture.w, 2, '#edffff')
+    ctx.restore()
+  }
+  agentTrace(p)
 }
 
 const icons = {
@@ -355,7 +446,10 @@ const icons = {
   mesh: 'M0 24L11 5 23 17 30 9 39 24ZM11 5L15 24M23 17L25 24',
 }
 type Tile = [string, string, string, (p: Pane) => void]
-function tiles(t: number, boot: Layout['boot']): Record<string, Tile> {
+function tiles(t: number, { boot, windows }: Layout): Record<string, Tile> {
+  const portrait = windows.find(p => p.id === 'portrait')
+  // Subtract the frame and aperture insets to map pan to the visible width.
+  const shot = entityShotAt(t, portrait ? Math.round(portrait.bounds.w - 8) - 96 : 0)
   return {
     nvim: ['01  Neovim  /  world.ts', t < 11.85 ? 'EDIT' : 'TTY', icons.code, neovim],
     blueprint: ['02  [ENTITY_BLUEPRINT]', t < LOAD ? 'SCAN' : 'ALL3', icons.cube, blueprint],
@@ -363,7 +457,7 @@ function tiles(t: number, boot: Layout['boot']): Record<string, Tile> {
     metrics: ['01  inference.metrics', 'LIVE', icons.pulse, metrics],
     terrain: ['02  world.mesh', '3D / ASCII', icons.mesh, p => drawTerrain(p.ctx, p.ink, p.w, p.h, t - DROP, p.energy)],
     equalizer: ['03  spectrum', 'FFT / 32', icons.pulse, equalizer],
-    portrait: ['04  entity.me', 'BRAILLE', icons.cube, portrait],
+    portrait: ['04  entity.me', shot.badge, icons.cube, p => entity(p, shot)],
   }
 }
 
@@ -389,7 +483,7 @@ export function drawSandboxInit(ctx: Context, layout: Layout, scene: Scene) {
   ctx.translate(cx, cy)
   ctx.scale(zoom * (1 - 0.16 * compression), zoom * (1 - 0.99 * compression))
   ctx.translate(-cx, -cy)
-  const panes = tiles(t, boot)
+  const panes = tiles(t, layout)
   for (const p of windows) {
     const { x, y, w, h } = p.bounds
     if (p.opacity <= 0 || w < 10 || h < 10) continue

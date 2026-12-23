@@ -25,7 +25,7 @@ function raster(w: number, h: number, paint: (pixels: Uint8ClampedArray) => void
 
 // Map the Sobel response to luminous ink. Preserve faint folds without brightening
 // empty regions, and add a small amount of drafting hatching in the shadows.
-export function blueprint(map: AvatarMap, light: RGB, accent: RGB) {
+export function blueprint(map: AvatarMap, light: RGB, accent: RGB, macro = false) {
   const { crop: { w, h }, mask, edge, gray } = map
   return raster(w, h, pixels => {
     for (let i = 0; i < mask.length; i++) {
@@ -35,7 +35,10 @@ export function blueprint(map: AvatarMap, light: RGB, accent: RGB) {
       const intensity = Math.min(1, 0.025 + hatch + 0.1 * shade + 0.95 * e ** 0.83)
       const shine = Math.min(1, e * 0.85)
       for (let c = 0; c < 3; c++) pixels[4*i+c] = accent[c] + (light[c] - accent[c]) * shine
-      pixels[4*i+3] = 255 * intensity
+      // At macro scale Sobel resolves both sides of a stroke. Preserve its
+      // dark core, especially where several thin strands form the knot.
+      const coverage = macro ? 0.73 * clamp((gray[i] - 68) / 149) ** 1.5 : 1
+      pixels[4*i+3] = 255 * intensity * coverage
     }
   })
 }
@@ -50,7 +53,7 @@ export function brailleCode(bits: ArrayLike<number>) {
 }
 const threshold = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]
 
-export function braille(map: AvatarMap, width: number, height: number, light: RGB, shadow: RGB, quality: number) {
+export function braille(map: AvatarMap, width: number, height: number, light: RGB, shadow: RGB, quality: number, detail = false) {
   const { crop: { w, h }, mask, edge, gray } = map
   const pitch = height > 1000 ? 3 : 2
   // Select the dot pitch at native scale before reducing the number of cells.
@@ -60,6 +63,17 @@ export function braille(map: AvatarMap, width: number, height: number, light: RG
   const glyphs = new Uint16Array(cols * rows)
   const levels = new Float32Array(glyphs.length * 8)
   const bits = new Uint8Array(8)
+  // Interpolate the source before thresholding magnified eye details. The final
+  // dots still use the same discrete Unicode pattern and native backing pitch.
+  function channel(data: Uint8Array, u: number, v: number, i: number) {
+    if (!detail || cols * 2 <= w) return data[i]
+    const x = clamp((u + 0.5) * w / (cols * 2) - 0.5, 0, w - 1)
+    const y = clamp((v + 0.5) * h / (rows * 4) - 0.5, 0, h - 1)
+    const x0 = Math.floor(x), y0 = Math.floor(y), dx = x - x0, dy = y - y0
+    const a = y0 * w + x0, b = Math.ceil(y) * w + x0, step = Math.ceil(x) - x0
+    return (data[a] * (1 - dx) + data[a+step] * dx) * (1 - dy)
+      + (data[b] * (1 - dx) + data[b+step] * dx) * dy
+  }
   for (let cell = 0; cell < glyphs.length; cell++) {
     const x = cell % cols * 2, y = Math.floor(cell / cols) * 4
     for (let n = 0; n < 8; n++) {
@@ -67,10 +81,10 @@ export function braille(map: AvatarMap, width: number, height: number, light: RG
       const sx = Math.floor((u + 0.5) * w / (cols * 2))
       const sy = Math.floor((v + 0.5) * h / (rows * 4))
       const i = sx + sy * w
-      const value = clamp((gray[i] - 76) / 177)
-      const e = edge[i] / 255
+      const value = clamp((channel(gray, u, v, i) - 76) / 177)
+      const e = channel(edge, u, v, i) / 255
       // Cut dots along dark ink. Keep the lit side of a crease bright.
-      const tone = clamp(value ** 1.65 - 0.32 * e + 0.04)
+      const tone = detail ? clamp(value ** 2.3 - 0.64 * e + 0.04) : clamp(value ** 1.65 - 0.32 * e + 0.04)
       bits[n] = Number(mask[i] && tone > (threshold[(v & 3) * 4 + (u & 3)] + 0.5) / 16)
       levels[cell * 8 + n] = clamp(0.06 + value ** 2 - 0.27 * e)
     }

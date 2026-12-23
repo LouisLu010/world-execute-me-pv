@@ -10,7 +10,7 @@ import { lyricAt, sceneAt } from './engine/lyrics'
 import { tokensAt } from './engine/instruments'
 import type { FloatingWindow } from './engine/floating'
 import { defaults, patchTelemetry, type Telemetry } from './engine/telemetry'
-import { avatarQuality, modes, views, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
+import { avatarQuality, crops, modes, views, type AvatarCrop, type AvatarMode, type AvatarPreview, type AvatarView } from './engine/AvatarRenderer'
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = document.querySelector('canvas')!
@@ -283,8 +283,8 @@ function setEffects(patch: EffectPatch) {
 }
 
 function setAvatar(next: AvatarPreview | null) {
-  if (next && (!modes.includes(next.mode) || !views.includes(next.view))) {
-    throw RangeError('Invalid avatar mode or view')
+  if (next && (!modes.includes(next.mode) || !views.includes(next.view) || !crops.includes(next.crop ?? 'full'))) {
+    throw RangeError('Invalid avatar mode, view or crop')
   }
   if (next?.tintColor && !CSS.supports('color', next.tintColor)) throw RangeError('Invalid avatar tint')
   const quality = avatarQuality(next?.quality)
@@ -302,11 +302,11 @@ function setAvatar(next: AvatarPreview | null) {
 function avatarFromURL() {
   const mode = params.get('mode') as AvatarMode | null
   if (!mode) return null
-  const numeric = (key: string) => {
+  const numeric = (key: string, unit = true) => {
     if (!params.has(key)) return undefined
     const value = Number(params.get(key))
     if (!Number.isFinite(value)) throw RangeError('Invalid ' + key + ' value')
-    return clamp(value)
+    return unit ? clamp(value) : value
   }
   const scanDirection = params.get('direction') ?? 'down'
   if (scanDirection !== 'down' && scanDirection !== 'right') throw RangeError('Invalid scan direction')
@@ -314,6 +314,9 @@ function avatarFromURL() {
     mode, view: (params.get('view') ?? 'all3') as AvatarView,
     scanProgress: numeric('scan'), assembleProgress: numeric('assemble'), glitch: numeric('glitch'),
     scanDirection, quality: numeric('quality'),
+    crop: (params.get('crop') ?? 'full') as AvatarCrop,
+    zoom: numeric('zoom', false), panX: numeric('panX', false), panY: numeric('panY', false),
+    tiltDeg: numeric('tiltDeg', false), overlayBlueprint: numeric('overlayBlueprint'),
     tintColor: params.get('tint') || undefined,
   }
   return preview

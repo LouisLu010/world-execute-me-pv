@@ -160,16 +160,24 @@ export function tokensAt(t: number) {
 
 export function tokenizer(ctx: Context, ink: Palette, t: number, overflow: boolean) {
   const line = tokensAt(t)
+  // Keep token indices and lyricAt() intact for consumers of the original cue sheet.
+  const status = line?.cue.text.startsWith('[')
+    ? line.cue.text.slice(1).split('—')[0].replace(/\]$/, '').trim().replace(/:\s*/, ' // ').toUpperCase()
+    : ''
   ctx.fillStyle = ink.header
   ctx.fillRect(0, LYRIC_Y, WIDTH, HEIGHT - LYRIC_Y)
   ctx.fillStyle = ink.line
   ctx.fillRect(0, LYRIC_Y, WIDTH, 1.5)
   text(ctx, 'TOKENIZER', 26, LYRIC_Y + 26, 21, ink.mint, true)
-  text(ctx, overflow ? 'BYTE OVERFLOW' : 'STREAM / BPE', 26, LYRIC_Y + 53, 16, ink.dim)
+  text(ctx, status ? 'AUDIO / CUE' : overflow ? 'BYTE OVERFLOW' : 'STREAM / BPE', 26, LYRIC_Y + 53, 16, ink.dim)
   text(ctx, (line ? pad(line.cue.index + 1) : '--') + ' / ' + pad(lyricCount),
     WIDTH - 26, LYRIC_Y + 27, 21, ink.frost, false, 'right')
-  text(ctx, overflow ? '0xFF' : 'LYRICS', WIDTH - 26, LYRIC_Y + 53, 16, ink.dim, false, 'right')
+  text(ctx, status ? 'STATUS' : overflow ? '0xFF' : 'LYRICS', WIDTH - 26, LYRIC_Y + 53, 16, ink.dim, false, 'right')
   if (!line) return
+  if (status) {
+    text(ctx, '♪ ' + status, WIDTH / 2, LYRIC_Y + 39, 25, ink.cyan, false, 'center')
+    return
+  }
   const { words, word, cursor, progress } = line
   const family = '"JetBrains Mono", "Noto Sans Mono CJK SC", "Microsoft YaHei", monospace'
   ctx.font = '700 28px ' + family

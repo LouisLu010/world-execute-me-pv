@@ -172,3 +172,28 @@ export async function loadSheet(url: string) {
   ctx.drawImage(image, 0, 0)
   return prepareViews(ctx.getImageData(0, 0, canvas.width, canvas.height))
 }
+
+// Extract only the preprocessed channels. A cut through an eye or a white
+// wing must not become a new flood-fill boundary.
+export function detailMap(parent: AvatarMap, region: Rect, sheet: Rect): AvatarMap {
+  const { crop } = parent
+  const sx = sheet.w / 1536, sy = sheet.h / 1024
+  const x = clamp(Math.round(region.x * sx), crop.x, crop.x + crop.w - 1)
+  const y = clamp(Math.round(region.y * sy), crop.y, crop.y + crop.h - 1)
+  const w = clamp(Math.round(region.w * sx), 1, crop.x + crop.w - x)
+  const h = clamp(Math.round(region.h * sy), 1, crop.y + crop.h - y)
+  const slice = (channel: Uint8Array) => {
+    const result = new Uint8Array(w * h)
+    for (let row = 0; row < h; row++) {
+      const i = (y - crop.y + row) * crop.w + x - crop.x
+      result.set(channel.subarray(i, i + w), row * w)
+    }
+    return result
+  }
+  const map: AvatarMap = {
+    view: parent.view, crop: { x, y, w, h }, targets: [],
+    gray: slice(parent.gray), mask: slice(parent.mask), edge: slice(parent.edge),
+  }
+  sample(map, 0x67ffb1 ^ (x << 16) ^ y)
+  return map
+}

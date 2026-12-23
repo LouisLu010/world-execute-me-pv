@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { bootLayout, bootTelemetry, equalizerAt } from '../src/scenes/Scene1_SandboxInit'
+import { bootLayout, bootTelemetry, entityShotAt, equalizerAt } from '../src/scenes/Scene1_SandboxInit'
 import { tokensAt } from '../src/engine/instruments'
 import { bandsAt } from '../src/demo/timeline'
 
@@ -46,6 +46,28 @@ test('boot cuts and token attacks land on the requested zero-based 60 fps frames
   expect(tokensAt(29.7)?.cue.scene).toBe(2)
 })
 
+test('camera cuts, dolly ranges and all four 120 ms calibration sweeps are frame-addressable', () => {
+  const shot = (n: number) => entityShotAt(n / 60, 800)
+  expect(shot(888).camera).toMatchObject({ view: 'front', crop: 'eyes', mode: 'braille', zoom: 1.05 })
+  expect(shot(1103).camera.zoom).toBeCloseTo(1.18, 4)
+  expect(shot(1103).camera.panX!).toBeGreaterThan(shot(888).camera.panX!)
+  expect(shot(1104).camera).toMatchObject({ crop: 'sigil', mode: 'blueprint' })
+  expect(shot(1319).camera.panY!).toBeGreaterThan(shot(1104).camera.panY!)
+  expect(shot(1319).camera.scanProgress!).toBeGreaterThan(0.8)
+  expect(shot(1320).camera).toMatchObject({ crop: 'wings', mode: 'braille', view: 'front',
+    tiltDeg: -4, zoom: 1.25, overlayBlueprint: 0.35 })
+  expect(shot(1547).camera.zoom).toBeCloseTo(1, 4)
+  for (const [index, view] of ['front', 'side', 'back', 'front'].entries()) {
+    const frame = 1548 + index * 48
+    expect(shot(frame - 1).flash).toBeUndefined()
+    expect(shot(frame).camera).toMatchObject({ view, crop: 'full', mode: 'blueprint' })
+    expect(shot(frame).flash).toBe(0)
+    expect(shot(frame + 7).flash).toBeCloseTo(7 / 7.2)
+    expect(shot(frame + 8).flash).toBeUndefined()
+  }
+  expect(shot(1775)).toEqual(shot(1740))
+})
+
 test('the 32 columns retain peaks from either of their two bands and preserve silence', () => {
   expect(equalizerAt(bandsAt(16, new Uint8Array(2048)))).toEqual(Array(32).fill(0))
   for (let i = 0; i < 64; i++) {
@@ -74,7 +96,7 @@ for (const scale of [1, 2]) {
         return new Uint8Array(await crypto.subtle.digest('SHA-256', raw)).join()
       }
       const reference: Record<number, string> = {}
-      const order = [120, 418, 594, 870, 888, 1326, 1410, 1758, 1775]
+      const order = [120, 418, 594, 870, 888, 990, 1104, 1308, 1320, 1326, 1410, 1548, 1599, 1644, 1692, 1758, 1775]
       const brightness = []
       for (const frame of order) {
         pv.seek(frame / 60)
@@ -83,7 +105,7 @@ for (const scale of [1, 2]) {
       }
       pv.seek(31)
       const replay: Record<number, string> = {}
-      for (const frame of [1410, 1326, 888, 418, 1775, 1758, 870, 594, 120]) {
+      for (const frame of [...order.slice(8).reverse(), ...order.slice(0, 8).reverse(), 1410]) {
         pv.renderFrame(frame, { bins: pv.fftAt(frame / 60)! })
         replay[frame] = await hash()
       }
@@ -102,7 +124,7 @@ for (const scale of [1, 2]) {
     })
     expect(data.brightness[3]).toBeGreaterThan(210)
     expect(data.reference).toEqual(data.replay)
-    expect(new Set(Object.values(data.reference)).size).toBe(9)
+    expect(new Set(Object.values(data.reference)).size).toBe(17)
     expect(data.implicit).toBe(data.reference[1410])
     expect(data.silent).not.toBe(data.reference[1410])
     expect(errors).toEqual([])

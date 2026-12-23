@@ -1,8 +1,8 @@
 # 《world.execute(me)》TUI PV 开发交接
 
-> **接手入口**　[LouisLu010/world-execute-me-pv](https://github.com/LouisLu010/world-execute-me-pv/tree/feat/deterministic-tui-engine) → `feat/deterministic-tui-engine` → [tui-engine/](tui-engine/)。代码核对基线为 [`af1c459`](https://github.com/LouisLu010/world-execute-me-pv/commit/af1c459ec0e3a4eed3295d153d61d633a17830fd)。默认分支 `main` 是项目介绍，`gpt-history-pv` 是独立作品。切换账号后先确认分支，再跑第 5 节的验收命令。
+> **接手入口**　[LouisLu010/world-execute-me-pv](https://github.com/LouisLu010/world-execute-me-pv/tree/feat/deterministic-tui-engine) → `feat/deterministic-tui-engine` → [tui-engine/](tui-engine/)。Scene 1 初版基线为 [`af1c459`](https://github.com/LouisLu010/world-execute-me-pv/commit/af1c459ec0e3a4eed3295d153d61d633a17830fd)。默认分支 `main` 是项目介绍，`gpt-history-pv` 是独立作品。切换账号后先确认分支，再跑第 5 节的验收命令。
 >
-> **进度**　Scene 1 初版已验收。下一项是路线 A 的角色动态序列帧支持。第 4 节列出待修项，本次交接未改动运行代码、素材或部署。
+> **进度**　Scene 1 初版已验收。现已改用纯代码运镜，四段快剪和两处显示修复待验收。后续角色演出继续复用静态设定图的预处理数据，不引入外部视频。
 
 [视觉红线](#visual) · [文件地图](#files) · [核心接口](#api) · [进度与待修](#progress) · [运行与导出](#run) · [工作约束](#rules)
 
@@ -65,7 +65,7 @@ world-execute-me-pv/
     │   │   ├── panes.ts           旧演示窗格，正式播放未引用
     │   │   └── torus.ts           旧 ASCII 圆环，正式播放未引用
     │   ├── engine/
-    │   │   ├── AvatarRenderer.ts  角色入口、配色、缓存、标注和四种模式
+    │   │   ├── AvatarRenderer.ts  角色入口、镜头、配色、缓存、标注和四种模式
     │   │   ├── avatarSource.ts    解码、裁切、泛洪、Sobel、粒子目标
     │   │   ├── avatarRaster.ts    蓝图/盲文/二值图层与降采样
     │   │   ├── audio.ts           Soundtrack 解码、Hann 窗与逐时刻 FFT
@@ -84,7 +84,7 @@ world-execute-me-pv/
     └── tests/
         ├── avatar.spec.ts         去底、加载失败、40 组 4K 组合与裁剪
         ├── browser.spec.ts        播放器、拖放 MP3、FX、跨时间像素一致性
-        ├── monitor.spec.ts        分词还原、五组件与固定 HUD 的隔离
+        ├── monitor.spec.ts        分词还原、英文间奏、五组件与固定 HUD 的隔离
         ├── scene1.spec.ts         第一幕帧边界、32 柱、真实音轨与导出一致性
         ├── stage.spec.ts          五幕切点、遥测、外框底栏和角色微调
         └── wm.spec.ts             BSP、弹簧连续性、根节点调整及容器留白
@@ -350,11 +350,13 @@ declare const pv: {
 
 ### 3.5 主角渲染与防抠穿
 
-[AvatarRenderer.ts](tui-engine/src/engine/AvatarRenderer.ts) 导出 `AvatarRenderer`、`avatarQuality`、`modes`、`views` 和下列类型。`views` 与 `AvatarView` 从 `src/engine/avatarSource.ts` 转出。
+[AvatarRenderer.ts](tui-engine/src/engine/AvatarRenderer.ts) 导出 `AvatarRenderer`、`avatarQuality`、`modes`、`crops`、`views` 和下列类型。`views` 与 `AvatarView` 从 `src/engine/avatarSource.ts` 转出。
 
 ```ts
 export declare const views: readonly ['front', 'side', 'back', 'portrait', 'all3']
 export declare const modes: readonly ['blueprint', 'braille', 'glitchRed', 'particles']
+export declare const crops: readonly ['full', 'eyes', 'sigil', 'wings']
+export type AvatarCrop = typeof crops[number]
 export type AvatarView = typeof views[number]
 export type AvatarMode = typeof modes[number]
 export type AvatarOptions = {
@@ -363,6 +365,12 @@ export type AvatarOptions = {
   t: number
   audioEnergy: number
   quality?: number
+  crop?: AvatarCrop
+  zoom?: number
+  panX?: number
+  panY?: number
+  tiltDeg?: number
+  overlayBlueprint?: number
   tintColor?: string
   glitch?: number
   scanProgress?: number
@@ -394,7 +402,8 @@ declare const pv: {
 ```ts
 // 在已有窗格绘制函数内，ctx、rect、t、energy 和 avatar 由调用方提供
 avatar.draw(ctx, rect, {
-  view: 'portrait', mode: 'braille', t, audioEnergy: energy, quality: 1,
+  view: 'front', mode: 'braille', crop: 'wings', t, audioEnergy: energy,
+  quality: 1, zoom: 1.15, tiltDeg: -4, overlayBlueprint: 0.35,
 })
 ```
 
@@ -404,6 +413,9 @@ avatar.draw(ctx, rect, {
 | `braille` | 2×4 子像素编码为 U+2800–U+28FF。`portrait` 最下方约 15% 只淡出角色透明度，保留背后网格。`audioEnergy` 取 0–1，驱动浮动与微光。 |
 | `glitchRed` | `glitch` 取 0–1，直接绘制默认 0.5。红黑二值层、脉冲切片和乱码由时间、种子和能量驱动，低强度保留脸部线条。 |
 | `particles` | `assembleProgress` 取 0–1，直接绘制默认 1。0 为漂浮字符，1 为聚合，反向给值可消散。 |
+| `crop` | 默认为 `'full'`，保留 `view` 的原始范围。另三种特写固定取正面图。双眼用 `'eyes'`，双角到右发饰用 `'sigil'`，双翼与裙身用 `'wings'`。在场景中配合 `view: 'front'`。 |
+| 镜头 | 先裁剪到窗格 `rect`，再围绕中心做局部变换。`zoom` 为正数，默认 1。`panX`、`panY` 以逻辑像素计，正值让镜头向右、向下看，原画反向移动。`tiltDeg` 为顺时针角度，附带纵向压缩。偏移和角度默认 0。 |
+| 叠线和微闪 | `overlayBlueprint` 默认 0，限 0–1，仅用于盲文层。跟踪准星随角色坐标变换。蓝图与盲文的边缘样本约 2.5% 有机会微闪，使用每三帧重播种的 `prng`，结合低频能量和 120 BPM 脉冲。 |
 | 通用 | `quality` 省略为 1，有限值限定到 0.2–1，低质量降低采样并加入种子抖动。`tintColor` 可传 CSS 颜色，常规模式默认跟随主题，故障主层默认红色。 |
 
 `pv.setAvatar({ view: 'all3', mode: 'blueprint', scanDirection: 'right', scanProgress: 1 })` 进入独立预览，`pv.setAvatar(null)` 清除手动覆盖。预览层另有时间驱动的扫描、10 秒聚合循环与默认 `glitch = 0.55`，别把这些预览值当成直接 `draw` 的默认值。
@@ -413,6 +425,7 @@ avatar.draw(ctx, rect, {
 1. `loadSheet` 解码后只在离屏 Canvas 绘制一次原图以读像素。`prepareViews` 以横向三等分为起点，遇人物轮廓时在邻域寻找白色间隙。`all3` 保留全图。`portrait` 从正面宽度约 18% 处起，取其约 61% 宽、原图约 31% 高。
 2. 灰度为 `round(0.2126R + 0.7152G + 0.0722B)`。背景候选为全透明，或灰度 > 240 且 RGB 极差 ≤ 14。`foreground` 从四边入队，广度优先仅沿上下左右四连通扩展，入队即标为背景。内部白裙和翅膀保留，特写额外继承正面前景保护。禁止用全图去白阈值替代。
 3. 每视图缓存 `gray`、`mask`、Sobel `edge` 与按边缘和亮度加权的 3000 个 `targets`。绘制层按视角、模式、质量、色彩等缓存，盲文还区分实际像素尺寸。`describe` 返回的 `pixels` 是掩码总长度。更换构图要复核裁切和四条标注锚点。
+4. 首次使用特写时，`detailMap(parent: AvatarMap, region: Rect, sheet: Rect)` 按原设定图的 1536×1024 坐标换算，只截取已处理的正面通道，不从新边界再次泛洪。特写缓存随 `load` 重置。眼部先插值后编码盲文，微距线稿保留暗色笔芯。
 
 <a id="widgets"></a>
 
@@ -513,21 +526,22 @@ drawUnitChecklist(ctx, rect, { t, ink, badgeSide: 'end', items: [
 | 0 / 0.2 / 2.0 | 0 / 12 / 120 | 黑底光标、初始化命令、琥珀警告与三项自检，`protection` 落点 |
 | 3.8 / 7.4 | 228 / 444 | Neovim 打字与三视图横向扫描同步，下方分出 8×12 分片窗 |
 | 9.9 / 11.0 | 594 / 660 | 96 片全部就绪闪绿，`Initialization` 落点，随后保存运行 |
-| 14.5 / 14.8 | 870 / 888 | 白闪压缩，重拍首帧四窗同时可见。左上双曲线与日志，右上透视地形，左下 32 柱 FFT，右下盲文肖像 |
-| 22.0 / 29.0 | 1320 / 1740 | 右列弹簧扩到可分配宽度的 60%，随后四窗向中心收拢 |
+| 14.5 / 14.8 | 870 / 888 | 白闪压缩，重拍首帧四窗同时可见。左上双曲线与日志，右上透视地形，左下 32 柱 FFT，右下双眼横推，1.05× → 1.18× |
+| 18.4 | 1104 | 龙角向下扫描至发饰六瓣结，追踪环锁定纹样 |
+| 22.0 | 1320 | 右列弹簧扩到可分配宽度的 60%，龙翼 −4° 斜角从 1.25× 拉至 1×，盲文叠 35% 蓝图 |
+| 25.8 / 26.6 / 27.4 / 28.2 | 1548 / 1596 / 1644 / 1692 | 正 → 侧 → 背 → 正，每次切入有 0.12 秒青白闪线 |
+| 29.0 | 1740 | 保持最后一个正面镜头，四窗向中心收拢 |
 | 29.6 / 29.7 | 1776 / 1782 | 第 1776 帧已进入待机，歌词空档 0.1 秒，之后进入第 2 幕时钟 |
 
 **尚未编排的画面**　`sceneAt` 的五幕起点为 0、29.7、74.2、103.5、147.6 秒。阶段依次为 `01 / BOOT`、`02 / INFERENCE`、`03 / POLYMORPH`、`04 / DETACHED`、`05 / BREACH`。第 2–5 幕已有歌词、阶段名和时钟，主桌面仍是等待输入的光标。`06 / RELEASE` 可作为阶段文案，当前歌词表只有五个幕号。
 
-### 待修与下一步
+### 本轮变更与下一步
 
-| 优先处理的文件 | 已知问题及验收条件 |
-| --- | --- |
-| `src/engine/instruments.ts` | **括号条目仍在假分词。** 检查 14.8、133.6、192.6、207.6 秒。遇 `[` 开头的条目，显示时去掉 `—` 之后的中文备注并保留闭合 `]`，没有破折号的尾奏保留原标签。关闭这类条目的假 BPE 进度高亮，普通演唱句保留。建议将显示处理与原始数据分开，保护 `tests/monitor.spec.ts` 的逐句还原和 `lyricAt` 时间边界。 |
-| `src/scenes/Scene1_SandboxInit.ts` | **`01  inference.metrics` 最后一行可能裁切。** 查看 `metrics` 调用 `logs` 的可用高度及 `pitch × capacity` 裁剪。检查 23.5 秒附近的滚动中间帧、22 秒前后两种宽度、1080p 与 4K。给日志底部留安全空白，保留滚动，勿误伤共用 `logs` 的分片窗。 |
-| `src/engine/AvatarRenderer.ts` 与素材预处理 | **路线 A 仍待开发。** 导入动态视频序列帧，减少长时间静止感。当前 `load(url)` 只解码静态图，没有视频加载或时间采样接口。建议用绝对帧号确定源帧，明确源帧率、缺帧和结束策略，资源预处理完成后再开放导出。动态输入也要通过代码重绘。保留静态三视图路径，做乱序、反向和缓存失效测试。 |
+- `entityShotAt(t: number, width: number)` 按绝对秒数和镜头可见宽度返回 `{ badge: string; label: string; camera: AvatarPreview; flash?: number }`。`flash` 为闪线归一化位置。BSP 叶子仍为 `portrait`，标题仍为 `04  entity.me`。底部 `agent.trace` 每 1.9 秒推进一行，共八条，末条于 28.1 秒出现。
+- `src/engine/instruments.ts` 单独显示以 `[` 开头的条目。去掉方括号和破折号后的备注，居中显示英文状态，跳过高亮、ID 与溢出字节。复查 14.8、133.6、192.6、207.6 秒。原始歌词与 `tokensAt` 的逐句还原能力不变。
+- `01  inference.metrics` 日志底部多留 6 逻辑像素，滚动文字在触边前淡出。两种窗格宽度都保留间距。分片窗沿用原有滚动方式。
 
-**路线图**　① 路线 A 动态序列帧 → ② Scene 1 精修与上述显示修复 → ③ Scene 2 至 Scene 5 正式分镜 → ④ 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
+**路线图**　验收第一幕纯代码运镜 → Scene 2 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
 
 <a id="run"></a>
 
@@ -553,6 +567,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - `public/gpt.png` 是启动必需的原始设定图。`public/bgm.mp3` 为正式预览和音轨测试必需。`src/data/lyrics.json` 由构建直接导入。当前分支均已跟踪。页面显示 `bgm.mp3` 且 `window.pv.fftAt(16)?.length === 2048` 才能确认已解码。
 - `http://127.0.0.1:5173/` 从第 0 秒暂停。空格播放/暂停，左右键逐帧，H 隐藏或恢复 DOM 控件。可拖入本地音轨，`?bgm=0` 跳过自动加载。Monitor 按钮或 FX → Avatar 是独立调试预览。退出 Monitor 或选回 Timeline 恢复正式时间轴。
 - `/?t=10.3&scale=2&hud=0` 检查分片与三视图。`/?t=23.5&scale=2&hud=0` 检查四窗与日志。`/?t=6&mode=braille&view=portrait&quality=1&theme=sandbox&scale=2` 检查角色。`/?monitor=1&t=36.2` 检查微组件。
+- 从 [14.8 秒](http://127.0.0.1:5173/?t=14.8) 开始播放，或暂停后用 `pv.seek(16.5)`、`pv.seek(21.8)`、`pv.seek(23.5)`、`pv.seek(26.65)` 检查各段。单独检查镜头可用 `/?t=23.5&mode=braille&view=front&crop=wings&zoom=1.15&tiltDeg=-4&overlayBlueprint=0.35`。独立预览和 `scripts/frames.mjs` 支持同名参数，正式时间轴请省略 `mode`。
 
 ### 构建、测试与原生 4K 参考帧
 
@@ -565,16 +580,27 @@ npm run frames -- --start 618 --count 1 --scale 2 --out frames/blueprint-4k
 npm run frames -- --start 1450 --count 1 --scale 2 --out frames/world-4k
 ```
 
-基线提交的 32 项测试已在干净副本上通过。导出脚本读取现有 `dist/`。源码或素材有改动就重新构建。`--start` 为绝对帧号，`--count` 为帧数，`--scale 1` 对应 1080p，`--scale 2` 对应 4K。默认 `--start 0 --count 1776 --scale 2 --out frames` 只覆盖第一幕。文件名保留绝对帧号并补至六位，已存在的 PNG 不会被覆盖，重跑请换输出目录。`--audio` 可指定另一份本地音轨驱动画面，合成时也要使用同一音轨。
+导出脚本读取现有 `dist/`。源码或素材有改动就重新构建。`--start` 为绝对帧号，`--count` 为帧数，`--scale 1` 对应 1080p，`--scale 2` 对应 4K。默认 `--start 0 --count 1776 --scale 2 --out frames` 只覆盖第一幕。文件名保留绝对帧号并补至六位，已存在的 PNG 不会被覆盖，重跑请换输出目录。`--audio` 可指定另一份本地音轨驱动画面，合成时也要使用同一音轨。
 
 **画风回归参考**
 
-在基线提交、Linux、Node 24.22.3、Chromium 156.0.8078.79、同一字体环境下，以下两张原生 PNG 与上一轮验收文件逐字节一致。可用 `sha256sum frames/*-4k/*.png` 对照。不同字体、浏览器、解码器或 PNG 编码器可能改变文件哈希，跨环境请同时目检。自动测试比较同环境的完整 RGBA。
+以下是纯代码快剪版本在 Linux、Node 24.22.3、Chromium 156.0.8078.79 环境导出的原生 PNG。可用 `sha256sum frames/*-4k/*.png` 对照。不同字体、浏览器、解码器或 PNG 编码器可能改变文件哈希，跨环境请同时目检。本版 34 项测试通过，第一幕在 1080p 和 4K 各取 17 帧，在同一浏览器环境比较真实 FFT 下预览和反向导帧的完整 RGBA。
 
 | 文件 | SHA-256 |
 | --- | --- |
-| `frames/blueprint-4k/000618.png` | `8d8c89a3ebb567a507a33f2394a9c8eb5967870dac4f1f90ca8a844a74bfc793` |
-| `frames/world-4k/001450.png` | `c3b53e97c666d6b6c9822f247c2388971a8d9dfd14075f4afe483c0390c61bbe` |
+| `frames/blueprint-4k/000618.png` | `9287690fcb17a7f11397cfc1192e1134c86da5ee041de1df139e992c66eb5654` |
+| `frames/world-4k/001450.png` | `acf8bbca65aedc4f981e348a7e4279afc7908bcf8d99493b1415153218beef65` |
+
+### 导出完整第一幕 1080p60
+
+在 `tui-engine/` 构建后运行，使用空输出目录。逐帧 PNG 需预留数 GB 磁盘空间。
+
+```bash
+npm run frames -- --start 0 --count 1776 --scale 1 --out frames/scene1-cuts
+ffmpeg -n -framerate 60 -start_number 0 -i frames/scene1-cuts/%06d.png -i public/bgm.mp3 \
+  -map 0:v:0 -map 1:a:0 -t 29.6 -c:v libx264 -crf 14 -pix_fmt yuv420p \
+  -c:a aac -b:a 192k -movflags +faststart frames/scene1-cuts.mp4
+```
 
 ### 导出带声片段
 

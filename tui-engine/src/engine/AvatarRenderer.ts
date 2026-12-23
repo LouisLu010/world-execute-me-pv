@@ -2,18 +2,27 @@ import { type Context, mono, text } from './grid'
 import { clamp, FPS, prng } from './math'
 import { type Rect } from './wm'
 import { themes, type ThemeName } from './theme'
-import { loadSheet, type AvatarMap, type AvatarView, views } from './avatarSource'
+import { detailMap, loadSheet, type AvatarMap, type AvatarView, views } from './avatarSource'
 import { binary, blueprint, braille, rgb, subsample } from './avatarRaster'
 
 export { views, type AvatarView }
 export const modes = ['blueprint', 'braille', 'glitchRed', 'particles'] as const
 export type AvatarMode = typeof modes[number]
+export const crops = ['full', 'eyes', 'sigil', 'wings'] as const
+export type AvatarCrop = typeof crops[number]
 export type AvatarOptions = {
   view: AvatarView
   mode: AvatarMode
   t: number
   audioEnergy: number
   quality?: number
+  crop?: AvatarCrop
+  zoom?: number
+  /** Camera travel in logical pixels. Positive values look right / down. */
+  panX?: number
+  panY?: number
+  tiltDeg?: number
+  overlayBlueprint?: number
   tintColor?: string
   glitch?: number
   scanProgress?: number
@@ -40,8 +49,17 @@ function inks(name: ThemeName, tint?: string): Inks {
   }
 }
 
-function fit(rect: Rect, map: AvatarMap): Rect {
-  const scale = Math.min(rect.w / map.crop.w, rect.h / map.crop.h) * 0.96
+// Detail shots are registered to the front drawing on the original 1536×1024 sheet.
+// Keep extra vertical room in the macro for the camera to travel down the horn.
+const regions = {
+  eyes:  { x: 214, y: 110, w: 124, h: 44 },
+  sigil: { x: 185, y: 0, w: 198, h: 152 },
+  wings: { x: 5, y: 201, w: 548, h: 376 },
+}
+function fit(rect: Rect, map: AvatarMap, crop: AvatarCrop): Rect {
+  const sx = rect.w / map.crop.w, sy = rect.h / map.crop.h
+  const scale = crop === 'sigil' ? sx : crop === 'eyes' ? sx * 1.04
+    : crop === 'wings' ? Math.min(sx, sy * 1.1) : Math.min(sx, sy) * 0.96
   const w = map.crop.w * scale, h = map.crop.h * scale
   return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h }
 }
@@ -72,7 +90,7 @@ function annotate(ctx: Context, map: AvatarMap, sheet: AvatarMap, box: Rect, rec
   progress: number, horizontal: boolean, ink: Inks) {
   const room = (rect.w - box.w) / 2
   if (room < 96) return
-  const size = Math.min(19, room / 9.2, rect.h / 23)
+  const size = Math.min(19, room / 9.2, rect.h < 360 ? rect.h / 19 : rect.h / 23)
   for (const [ax, ay, title, side] of anchors[map.view]) {
     const u = (ax * sheet.crop.w / 1536 - map.crop.x) / map.crop.w
     const v = (ay * sheet.crop.h / 1024 - map.crop.y) / map.crop.h
@@ -82,7 +100,8 @@ function annotate(ctx: Context, map: AvatarMap, sheet: AvatarMap, box: Rect, rec
     const x = box.x + u * box.w, y = box.y + v * box.h
     const x1 = side === -1 ? box.x - 16 : box.x + box.w + 16
     const x2 = x1 + side * Math.min(room - 26, 8 * size)
-    const y1 = clamp(y + (v > 0.5 ? 48 : -42), rect.y + size * 2.4, rect.y + rect.h - 22)
+    const offset = rect.h < 360 ? (v > 0.5 ? 1 : -1) * box.h * 0.08 : v > 0.5 ? 48 : -42
+    const y1 = clamp(y + offset, rect.y + size * 2.4, rect.y + rect.h - 22)
     ctx.save()
     ctx.strokeStyle = ink.accent
     ctx.lineWidth = 1.25
@@ -115,14 +134,14 @@ function annotate(ctx: Context, map: AvatarMap, sheet: AvatarMap, box: Rect, rec
   }
 }
 
-function scan(ctx: Context, layer: HTMLCanvasElement, box: Rect, k: number, horizontal: boolean, ink: Inks) {
+function scan(ctx: Context, layer: HTMLCanvasElement, box: Rect, k: number, horizontal: boolean, ink: Inks, energy: number) {
   const { x, y, w, h } = box
   if (k <= 0) return
   ctx.save()
   ctx.beginPath()
   ctx.rect(x, y, horizontal ? w * k : w, horizontal ? h : h * k)
   ctx.clip()
-  ctx.shadowBlur = 6 * ctx.getTransform().a
+  ctx.shadowBlur = (5 + 2 * energy) * Math.hypot(ctx.getTransform().a, ctx.getTransform().b)
   ctx.shadowColor = `color-mix(in srgb, ${ink.accent} 35%, transparent)`
   ctx.drawImage(layer, x, y, w, h)
   ctx.restore()
@@ -257,7 +276,94 @@ function particles(ctx: Context, map: AvatarMap, box: Rect, rect: Rect, opts: Av
   }
 }
 
+// Project the same sheet landmark through every camera transform as the glyphs.
+function landmark(box: Rect, map: AvatarMap, sheet: Rect, u: number, v: number) {
+  return {
+    x: box.x + (u * sheet.w / 1536 - map.crop.x) * box.w / map.crop.w,
+    y: box.y + (v * sheet.h / 1024 - map.crop.y) * box.h / map.crop.h,
+  }
+}
+
+function tracker(ctx: Context, x: number, y: number, r: number, color: string) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  for (let i = 0; i < 4; i++) {
+    ctx.moveTo(r - 4, 0)
+    ctx.lineTo(r + 10, 0)
+    ctx.moveTo(r * Math.cos(0.2), r * Math.sin(0.2))
+    ctx.arc(0, 0, r, 0.2, 1.37)
+    ctx.rotate(Math.PI / 2)
+  }
+  ctx.stroke()
+  ctx.restore()
+}
+
+function irises(ctx: Context, box: Rect, map: AvatarMap, sheet: Rect, beat: number, ink: Inks) {
+  const r = box.w * 0.055
+  for (const [u, v] of [[256.5, 132.3], [297.8, 128.7]]) {
+    const { x, y } = landmark(box, map, sheet, u, v)
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    const halo = ctx.createRadialGradient(x, y, 0, x, y, r * 1.36)
+    halo.addColorStop(0, 'transparent')
+    halo.addColorStop(0.45, '#9456ff')
+    halo.addColorStop(1, 'transparent')
+    ctx.fillStyle = halo
+    ctx.globalAlpha *= 0.25 + 0.61 * beat
+    ctx.fillRect(x - 1.4*r, y - 1.4*r, 2.8*r, 2.8*r)
+    ctx.fillStyle = ink.light
+    ctx.shadowColor = '#b997ff'
+    ctx.shadowBlur = 5
+    ctx.fillRect(x - r * 0.49, y - r * 0.34, r * 0.14, r * 0.12)
+    ctx.restore()
+    tracker(ctx, x, y, r * 1.14, ink.accent)
+  }
+}
+
+// One spark per ~40 edge samples. The selection is stable across three frames,
+// and is independent of the order in which frames or camera views are requested.
+function shimmer(ctx: Context, map: AvatarMap, box: Rect, t: number, beat: number,
+  progress: number, horizontal: boolean, ink: Inks) {
+  if (beat < 0.035 || !progress) return
+  const rand = prng(0x45c91 ^ Math.floor(t * FPS / 3 + 1e-8))
+  const { w, h } = map.crop
+  ctx.save()
+  ctx.globalAlpha *= beat
+  ctx.fillStyle = ink.light
+  ctx.shadowColor = ink.accent
+  ctx.shadowBlur = 3
+  for (const p of map.targets) {
+    if (rand() >= 0.025 || (horizontal ? p.x : p.y) >= progress) continue
+    if (map.edge[Math.floor(p.y*h)*w + Math.floor(p.x*w)] < 80) continue
+    if (map.view === 'portrait' && p.y > 0.85) continue
+    const x = box.x + box.w * p.x, y = box.y + box.h * p.y
+    ctx.fillRect(x, y, 2, 2)
+    ctx.fillRect(x + p.tx * 3, y + p.ty * 3, 1, 1)
+  }
+  ctx.restore()
+}
+
+function wingDust(ctx: Context, map: AvatarMap, box: Rect, sheet: Rect, t: number, ink: Inks) {
+  const rand = prng(0x71a6)
+  const alpha = ctx.globalAlpha
+  ctx.save()
+  for (const side of [-1, 1]) {
+    const { x, y } = landmark(box, map, sheet, side < 0 ? 28 : 522, 454)
+    for (let i = 0; i < 13; i++) {
+      const k = (rand() + t * (0.28 + 0.18 * rand())) % 1
+      ctx.globalAlpha = alpha * Math.sin(k * Math.PI) * 0.75
+      text(ctx, '01+.:/'[i % 6], x + side * (k * 88 + rand() * 36),
+        y - box.h * (k * 0.39 + rand() * 0.18), 10 + rand() * 6, i % 3 ? ink.accent : ink.light)
+    }
+  }
+  ctx.restore()
+}
+
 export class AvatarRenderer {
+  private readonly details = new Map<AvatarCrop, AvatarMap>()
   private maps?: Record<AvatarView, AvatarMap>
   // Bound the raster cache even when a spring resizes the viewport every frame.
   private cache?: { key: string; layers: HTMLCanvasElement[] }
@@ -266,6 +372,7 @@ export class AvatarRenderer {
 
   async load(url: string) {
     this.maps = await loadSheet(url)
+    this.details.clear()
     this.cache = undefined
   }
 
@@ -280,18 +387,39 @@ export class AvatarRenderer {
   draw(ctx: Context, rect: Rect, options: AvatarOptions) {
     if (!this.maps) throw Error('Await AvatarRenderer.load() before drawing')
     if (rect.w <= 0 || rect.h <= 0) return
-    const { view, mode, t, tintColor } = options
-    const map = this.maps[view]
-    if (!map || !modes.includes(mode)) throw RangeError('Unknown avatar view or mode')
+    const { view, mode, t, tintColor, crop = 'full', zoom = 1, panX = 0, panY = 0, tiltDeg = 0 } = options
+    if (!views.includes(view) || !modes.includes(mode) || !crops.includes(crop)) throw RangeError('Unknown avatar view, mode or crop')
+    const overlay = mode === 'braille' ? clamp(options.overlayBlueprint ?? 0) : 0
+    if (zoom <= 0 || ![zoom, panX, panY, tiltDeg, overlay].every(Number.isFinite)) throw RangeError('Invalid avatar camera')
+    const sheet = this.maps.all3.crop
+    let map = this.maps[view]
+    if (crop !== 'full') {
+      map = this.details.get(crop) ?? detailMap(this.maps.front, regions[crop], sheet)
+      this.details.set(crop, map)
+    }
     const energy = clamp(options.audioEnergy)
     const quality = avatarQuality(options.quality)
-    const box = fit(rect, map)
+    const box = fit(rect, map, crop)
+    const pulse = (0.5 + 0.5 * Math.cos(4 * Math.PI * t)) ** 5
+    const beat = energy * (0.16 + 0.52 * energy ** 3 + 0.32 * pulse)
     const ink = inks(this.theme(), tintColor)
     ctx.save()
     try {
       ctx.beginPath()
       ctx.rect(rect.x, rect.y, rect.w, rect.h)
       ctx.clip()
+      // Measure once before zooming. Keep the dot lattice fixed to the drawing
+      // so that a fractional push never requantizes every Braille character.
+      const transform = ctx.getTransform()
+      const scale = Math.hypot(transform.a, transform.b)
+      if (zoom !== 1 || panX || panY || tiltDeg) {
+        const cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2
+        const angle = tiltDeg * Math.PI / 180
+        ctx.translate(cx - panX, cy - panY)
+        ctx.rotate(angle)
+        ctx.scale(zoom, zoom * Math.cos(angle))
+        ctx.translate(-cx, -cy)
+      }
       if (quality < 1) {
         const rand = prng(0x60ac1d ^ Math.floor(t * FPS + 1e-8))
         const jitter = (1 - quality) * Math.min(3, rect.h / 180)
@@ -301,32 +429,59 @@ export class AvatarRenderer {
         particles(ctx, map, box, rect, options, ink, quality)
         return
       }
-      const transform = ctx.getTransform()
-      const scale = Math.hypot(transform.a, transform.b)
       const w = Math.round(box.w * scale), h = Math.round(box.h * scale)
-      const key = [view, mode, quality, ink.light, ink.shadow, ink.accent, mode === 'braille' ? w + '/' + h : ''].join('|')
+      const key = [view, crop, !!overlay, mode, quality, ink.light, ink.shadow, ink.accent, mode === 'braille' ? w + '/' + h : ''].join('|')
       if (this.cache?.key !== key) {
-        const layers = mode === 'blueprint' ? [blueprint(map, rgb(ink.light), rgb(ink.accent))]
-          : mode === 'braille' ? [braille(map, w, h, rgb(ink.light), rgb(ink.shadow), quality)]
+        const layers = mode === 'blueprint' ? [blueprint(map, rgb(ink.light), rgb(ink.accent), crop === 'sigil')]
+          : mode === 'braille' ? [braille(map, w, h, rgb(ink.light), rgb(ink.shadow), quality, crop !== 'full')]
           : [binary(map, rgb(tintColor ?? '#ff132e'), false), binary(map, [0, 195, 255], true), binary(map, [74, 0, 255], true)]
+        if (overlay) layers.push(subsample(blueprint(map, rgb('#ecffff'), rgb('#7dffee')), quality))
         this.cache = { key, layers: mode === 'braille' ? layers : layers.map(layer => subsample(layer, quality)) }
       }
       const { layers } = this.cache
       if (mode === 'blueprint') {
         const k = clamp(options.scanProgress ?? 1), horizontal = options.scanDirection === 'right'
-        scan(ctx, layers[0], box, k, horizontal, ink)
-        annotate(ctx, map, this.maps.all3, box, rect, k, horizontal, ink)
+        if (crop === 'sigil' && k > 0 && k < 1) {
+          ctx.save()
+          ctx.globalAlpha *= 0.33 * smooth(k * 10) * smooth((1 - k) * 8)
+          ctx.drawImage(layers[0], box.x, box.y, box.w, box.h)
+          ctx.restore()
+        }
+        scan(ctx, layers[0], box, k, horizontal, ink, energy)
+        shimmer(ctx, map, box, t, beat, k, horizontal, ink)
+        if (crop === 'full') annotate(ctx, map, this.maps.all3, box, rect, k, horizontal, ink)
+        if (crop === 'sigil' && k > 0) {
+          const { x, y } = landmark(box, map, sheet, sigil[0], sigil[1])
+          const pos = horizontal ? (x - box.x) / box.w : (y - box.y) / box.h
+          ctx.globalAlpha *= smooth((k - pos + 0.12) / 0.15)
+          tracker(ctx, x, y, box.w * 0.102, ink.accent)
+        }
       } else if (mode === 'braille') {
         const breath = 0.5 + 0.5 * Math.sin(t * 2.4)
         const lift = (breath - 0.5) * (1.4 + 4.6 * energy)
-        ctx.imageSmoothingEnabled = quality < 1
+        ctx.save()
+        ctx.imageSmoothingEnabled = quality < 1 || !!tiltDeg || zoom !== 1 || crop !== 'full'
         ctx.globalAlpha *= 0.83 + 0.12 * energy + 0.05 * breath
         ctx.shadowColor = `color-mix(in srgb, ${ink.accent} 55%, transparent)`
         ctx.shadowBlur = scale * (2.3 + energy * 3 + breath * 0.6)
         // Integer backing pixels keep the 2x4 glyphs sharp under both export scales.
         const layer = layers[0]
-        ctx.drawImage(layer, Math.round(box.x * scale) / scale, Math.round((box.y - lift) * scale) / scale,
-          quality === 1 ? layer.width / scale : box.w, quality === 1 ? layer.height / scale : box.h)
+        const target = crop !== 'full' ? { ...box, y: box.y - lift } : {
+          x: Math.round(box.x * scale) / scale, y: Math.round((box.y - lift) * scale) / scale,
+          w: quality === 1 ? layer.width / scale : box.w, h: quality === 1 ? layer.height / scale : box.h,
+        }
+        ctx.drawImage(layer, target.x, target.y, target.w, target.h)
+        ctx.restore()
+        if (overlay) {
+          ctx.save()
+          ctx.globalAlpha *= overlay
+          ctx.drawImage(layers[1], target.x, target.y, target.w, target.h)
+          if (crop !== 'eyes') tracker(ctx, target.x + target.w / 2, target.y + target.h / 2, 21, '#bffffb')
+          ctx.restore()
+        }
+        shimmer(ctx, map, target, t, beat, 1, false, ink)
+        if (crop === 'eyes') irises(ctx, target, map, sheet, beat, ink)
+        if (crop === 'wings') wingDust(ctx, map, target, sheet, t, ink)
       } else glitch(ctx, layers, box, options, energy, quality, map.crop.h / this.maps.all3.crop.h)
     } finally {
       ctx.restore()

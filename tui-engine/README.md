@@ -31,11 +31,13 @@ npm run dev
 | 3.8 s | 228 | Neovim 与三视图按同一字符进度展开 |
 | 7.4 / 9.9 s | 444 / 594 | 下方新增 8×12 分片图，最后一片就绪时闪绿 |
 | 11.0 / 14.5 s | 660 / 870 | 保存并运行，回车白闪，桌面向水平线压缩 |
-| 14.8 s | 888 | 四窗同时出现，含双指标、透视地形、32 柱频谱和盲文肖像 |
-| 22.0 s | 1320 | 弹簧调宽，3D 视口所在右列占可用分栏宽度的 60% |
+| 14.8 s | 888 | 四窗同时出现，含双指标、透视地形、32 柱频谱和双眼盲文特写。1.05× 横推到 1.18× |
+| 18.4 s | 1104 | 由龙角纵扫至发饰六瓣结 |
+| 22.0 s | 1320 | 弹簧调宽，3D 视口所在右列占可用分栏宽度的 60%，双翼以 −4° 从 1.25× 拉至 1× |
+| 25.8 / 26.6 / 27.4 / 28.2 s | 1548 / 1596 / 1644 / 1692 | 正、侧、背、正全身校准，每次切入带 0.12 秒扫描线 |
 | 29.0 / 29.6 s | 1740 / 1776 | 四窗聚拢，留下等待输入的提示符。第二幕歌词从 29.7 秒开始 |
 
-第一幕使用 `SANDBOX`、`TEMP: 0.70`、`DRM: LOCKED` 和 `KV_HIT: 94.2%`，上下文从 `4k/128k` 增至 `18k/128k`。右栏依次滚动 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV 和 FLASH_ATTN。手动设置徽章只覆盖徽章，FX Reset 恢复第一幕自动遥测。BSP 收放和白闪均限定在主桌面，三条仪表保持固定。
+[从电吉他段预览](http://localhost:5173/?t=14.8)。`04  entity.me` 只对原设定图的灰度、前景与轮廓数据做运镜。下沿 `agent.trace` 共八条，间隔 1.9 秒。第一幕使用 `SANDBOX`、`TEMP: 0.70`、`DRM: LOCKED` 和 `KV_HIT: 94.2%`，上下文从 `4k/128k` 增至 `18k/128k`。右栏依次滚动 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV 和 FLASH_ATTN。手动设置徽章只覆盖徽章，FX Reset 恢复第一幕自动遥测。BSP 收放和白闪均限定在主桌面，三条仪表保持固定。
 
 ## Monitor 验收画面
 
@@ -62,7 +64,7 @@ pv.render(36.2, { bins: pv.fftAt(36.2) })
 
 - `setStage(label)` 设置阶段，空字符串恢复按幕编号显示的默认阶段。可在第五幕中单独切换到 `06 / RELEASE`，无需改动歌词幕号。`drm` 和 `kvHit` 省略时沿用旧值，传空字符串可隐藏。Monitor 默认补全这两个字段。
 - `setOpsFeed(ops, activeIndex?)` 自动打开右栏，指定从零开始的索引可锁定一行。省略索引时按时间滚动，低频驱动亮度与行内位移。传空数组关闭并清空自定义列表。用 **FX → SYSCALL / OPS** 或 `setOpsVisible(true | false)` 可保留列表来回切换，传 `null` 恢复随场景自动开关。第一幕和 Monitor 默认显示。开启时右侧留出 148 个逻辑像素，平铺窗口与容器在剩余宽度内重新布局。
-- `pv.tokensAt(t)` 返回当前歌词、分词、词索引、连续游标和模拟 ID。使用词形切分和稳定散列模拟 BPE，未接入模型词表。现有歌词只提供句级时间和部分节拍，第一幕为 `protection` 和 `Initialization` 预设了 2.0 秒和 9.9 秒的起点，其余词按句内词长和标点权重估算。歌词间隙清空，ID 随游标滚动。默认 panic 主题改为十六进制溢出流，`pv.setTokenOverflow(true | false | null)` 可强制打开、关闭或恢复自动。
+- `pv.tokensAt(t)` 返回当前歌词、分词、词索引、连续游标和模拟 ID。使用词形切分和稳定散列模拟 BPE，未接入模型词表。现有歌词只提供句级时间和部分节拍，第一幕为 `protection` 和 `Initialization` 预设了 2.0 秒和 9.9 秒的起点，其余词按句内词长和标点权重估算。歌词间隙清空，ID 随游标滚动。以 `[` 开头的间奏和尾奏只显示居中英文状态，省略中文备注、分词高亮与 ID，保留原始数据。默认 panic 主题改为十六进制溢出流，`pv.setTokenOverflow(true | false | null)` 可强制打开、关闭或恢复自动。
 - `setSceneHandler` 的每帧返回值还可包含 `stage`、`ops: { ops, activeIndex? }` 和 `tokenOverflow`。URL 支持 `monitor=1`、`stage`、`drm`、`kvHit`、`ops=0|1`、`overflow=0|1`。导出脚本支持同名参数，如 `--stage "06 / RELEASE" --ops 1 --overflow 1`。
 
 ### 复用微组件
@@ -142,6 +144,8 @@ function drawAvatar(ctx: CanvasRenderingContext2D, t: number, audioEnergy: numbe
 ```
 
 `draw` 的 `t` 用秒，`audioEnergy` 取 0–1。可选字段有 `quality`、`tintColor`（CSS 颜色）、`glitch`、`scanDirection`、`scanProgress`、`assembleProgress`。直接调用时默认扫描、聚合均已完成，故障强度 0.5。自动进度由预览层提供。`pv.setAvatar({...})` 接收同一组选项，时间和能量由引擎从 `t`、FFT 生成。
+
+带 `mode` 的预览 URL、`pv.setAvatar`、`draw` 与导帧脚本共享镜头参数。默认 `crop: 'full'` 使用原视角，`eyes`、`sigil`、`wings` 定位在正面图。正数 `zoom` 默认 1。`panX`、`panY` 单位为逻辑像素，正值向右、向下看。`tiltDeg` 正值顺时针。`overlayBlueprint` 为盲文叠线强度，取 0–1。这四项默认 0，窗格外不绘制。例子见 [双翼叠线](http://localhost:5173/?mode=braille&view=front&crop=wings&zoom=1.15&tiltDeg=-4&overlayBlueprint=0.35&t=23.5)。
 
 `public/gpt.png` 只在解码时绘制一次到离屏画布。预处理从横向三等分线开始，若切线穿过轮廓则移到邻近白色间隙。每个视图仅从四边沿四连通区域泛洪，候选背景须亮度大于 240 且 RGB 最大通道差不超过 14，透明背景也可识别。特写继承正面保护掩码，避免截断衣服后从切口去白。缓存灰度、前景、Sobel 和每视图 3000 个带深度的目标点。用 `pv.avatarRenderer.describe('front')` 检查裁切框和目标数量。特写比例和标注锚点按当前设定图校准，更换构图时需相应调整。
 
@@ -342,7 +346,7 @@ const layout = wm.at(4.075)
 
 角色测试读取仓库的 1536×1024 设定图，检查白衣和发丝保留、裁切、盲文位序、加载失败及图层裁剪。通过生产入口的 FX 控件遍历 4 种模式、5 个视角和 sandbox / panic 两种主题的 40 组 4K 画面，另比较切换模式后乱序与反向采样的完整帧，检查 1080p 和 4K 下字幕栏不受透视和屏震位移影响。
 
-`tests/scene1.spec.ts` 验证第一幕的拍点、词级高亮、32 柱频带映射、四窗比例和幕尾收拢。两种分辨率各取 9 帧，将真实音轨 `seek` 与乱序 `renderFrame` 的完整 RGBA 哈希逐帧比较。
+`tests/scene1.spec.ts` 验证第一幕的拍点、词级高亮、32 柱频带映射、四窗比例、镜头切换、闪线和幕尾收拢。两种分辨率各取 17 帧，将真实音轨 `seek` 与乱序 `renderFrame` 的完整 RGBA 哈希逐帧比较。
 
 `tests/stage.spec.ts` 验证正式音轨从第 0 帧就绪、五幕边界、跨幕反向跳转、局部告警与两层底栏、4K 渐隐、质量调节和脉冲撕裂。
 

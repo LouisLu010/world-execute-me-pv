@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { opsAt, tokensAt } from '../src/engine/instruments'
+import { opsAt, tokenizer, tokensAt } from '../src/engine/instruments'
+import { themes } from '../src/engine/theme'
 import { lyricAt } from '../src/engine/lyrics'
 import cues from '../src/data/lyrics.json' with { type: 'json' }
 
@@ -18,6 +19,30 @@ test('token pieces cover every cue, gaps clear, and pinned OPS entries do not ad
   expect(opsAt(3, 1, feed)).toEqual(opsAt(40, 2, feed))
   expect(opsAt(3, 1).active).not.toBe(opsAt(3.125, 1).active)
   expect(opsAt(3, 1).ops).not.toEqual(opsAt(3, 2).ops)
+})
+
+test('all bracketed cues draw one centered English status without token blocks or IDs', () => {
+  const cues = [
+    [14.8, 29.59, '♪ INSTRUMENTAL // INTRO DROP'],
+    [133.6, 147.49, '♪ INSTRUMENTAL // PIANO & SYNTH BUILD-UP'],
+    [192.6, 205.79, '♪ INSTRUMENTAL // OUTRO BREAKDOWN'],
+    [207.6, 211.86, '♪ OUTRO // CHIME & BLINKING CURSOR'],
+  ] as const
+  for (const [start, end, status] of cues) {
+    for (const t of [start, end]) {
+      for (const overflow of [false, true]) {
+        let fills = 0
+        const labels: string[] = []
+        const ctx = {
+          fillText(value: string, x: number) { if (x === 960) labels.push(value) },
+          fillRect() { fills++ },
+        } as unknown as CanvasRenderingContext2D
+        tokenizer(ctx, overflow ? themes.panic : themes.sandbox, t, overflow)
+        expect(labels).toEqual([status])
+        expect(fills).toBe(2) // strip and divider only
+      }
+    }
+  }
 })
 
 test('Monitor button, genuine FFT, five panels and a reproducible clean export', async ({ page }) => {

@@ -184,7 +184,15 @@ test('standalone layer honors progress, direction, audio, zero glitch, tint and 
     const br = { mode: 'braille', view: 'portrait' } as const
     const gl = { mode: 'glitchRed', view: 'back' } as const
     const pt = { mode: 'particles', view: 'front' } as const
+    const eyes = { mode: 'braille', view: 'front', crop: 'eyes' } as const
+    const wings = { ...eyes, crop: 'wings', zoom: 1.25, tiltDeg: -4 } as const
     return {
+      camera: [await digest(eyes), await digest({ ...eyes, zoom: 1.18 }),
+        await digest({ ...eyes, panX: -50 }), await digest({ ...eyes, panY: 65 }),
+        await digest({ ...eyes, tiltDeg: 6 }), await digest(wings),
+        await digest({ ...wings, overlayBlueprint: 0.35 }), await digest({ ...bp, crop: 'sigil', panY: 92 })],
+      defaults: [await digest(br), await digest({ ...br, crop: 'full', zoom: 1,
+        panX: 0, panY: 0, tiltDeg: 0, overlayBlueprint: 0 })],
       scan: [await digest(bp), await digest({ ...bp, scanDirection: 'right' }),
         await digest({ ...bp, scanProgress: 1 }), await digest({ ...bp, tintColor: '#ffa01a' })],
       braille: [await digest(br), await digest({ ...br, audioEnergy: 1 })],
@@ -195,6 +203,6 @@ test('standalone layer honors progress, direction, audio, zero glitch, tint and 
     }
   })
   for (const [key, values] of Object.entries(results)) {
-    expect(new Set(values).size, key).toBe(key === 'still' ? 1 : values.length)
+    expect(new Set(values).size, key).toBe(key === 'still' || key === 'defaults' ? 1 : values.length)
   }
 })
