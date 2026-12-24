@@ -13,8 +13,19 @@ export const effectRanges: Record<keyof Effects, [number, number]> = {
   shake: [0, 40], invertFlash: [0, 1], tilt3D: [-45, 45],
 }
 export type Scale = 1 | 2
-export type Overlay = { desktop: Rect; draw: (ctx: Context) => void }
+export type Overlay = { desktop: Rect; fxDelta?: EffectPatch; draw: (ctx: Context) => void }
 type Scene = (ctx: Context, t: number, fftData?: Uint8Array) => Overlay | void
+
+function resolveEffects(base: Effects, patch: EffectPatch, additive: boolean): Effects {
+  const next = { ...base }
+  for (const key of Object.keys(defaultFX) as (keyof Effects)[]) {
+    const value = key === 'chromatic' ? patch.chromatic ?? patch.aberration : patch[key]
+    if (value !== undefined && Number.isFinite(value)) {
+      next[key] = clamp(additive ? base[key] + value : value, ...effectRanges[key])
+    }
+  }
+  return next
+}
 
 function surface(canvas = document.createElement('canvas')) {
   // Keep the same raster path before and after repeated readbacks during offline capture.
@@ -88,18 +99,13 @@ export class Renderer {
   }
 
   setEffects(patch: EffectPatch) {
-    for (const key of Object.keys(defaultFX) as (keyof Effects)[]) {
-      const value = key === 'chromatic' ? patch.chromatic ?? patch.aberration : patch[key]
-      if (value !== undefined && Number.isFinite(value)) {
-        this.fx[key] = clamp(value, ...effectRanges[key])
-      }
-    }
+    this.fx = resolveEffects(this.fx, patch, false)
     return { ...this.fx }
   }
 
   render(t: number, fftData?: Uint8Array) {
     if (!Number.isFinite(t) || t < 0) throw RangeError('Expected non-negative seconds')
-    const { output: out, source: src, fx, scale, channel, bloom, blur } = this
+    const { output: out, source: src, scale, channel, bloom, blur } = this
     const { width: w, height: h } = this.canvas
     src.save()
     src.setTransform(scale, 0, 0, scale, 0, 0)
@@ -111,6 +117,8 @@ export class Renderer {
       src.restore()
     }
 
+    // Only setEffects writes the UI baseline. A cue lives for this sample alone.
+    const fx = overlay?.fxDelta ? resolveEffects(this.fx, overlay.fxDelta, true) : this.fx
     const rand = prng(Math.floor(t * FPS + 1e-8) ^ 0x67ffb1)
     const dx = Math.round((rand() * 2 - 1) * fx.shake * scale)
     const dy = Math.round((rand() * 2 - 1) * fx.shake * scale)
@@ -144,8 +152,12 @@ export class Renderer {
       out.restore()
     }
     out.globalCompositeOperation = 'source-over'
-    if (fx.tilt3D) project(out, channel, fx.tilt3D,
-      overlay?.desktop ?? { x: 0, y: 0, w: WIDTH, h: HEIGHT }, scale)
+    if (fx.tilt3D) {
+      // Projection filtering can sample just outside the desktop copy. Without
+      // the full-frame chromatic pass those pixels still belong to a prior frame.
+      if (!fx.chromatic) channel.clearRect(0, 0, w, h)
+      project(out, channel, fx.tilt3D, overlay?.desktop ?? { x: 0, y: 0, w: WIDTH, h: HEIGHT }, scale)
+    }
     // Camera effects end here. Draw instrument text once at native pixel density.
     if (overlay) {
       out.save()

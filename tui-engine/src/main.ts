@@ -2,6 +2,7 @@ import './style.css'
 import { Soundtrack } from './engine/audio'
 import { FPS, clamp, pad, timecode } from './engine/math'
 import { Renderer, defaultFX, effectRanges, type EffectPatch, type Effects, type Scale } from './engine/renderer'
+import { drawMunmapFade } from './engine/TransitionEngine'
 import { Stage, type SceneHandler } from './demo/scene'
 import { DURATION } from './demo/timeline'
 import { themes, type ThemeName } from './engine/theme'
@@ -447,6 +448,7 @@ const api = {
   lyricAt, sceneAt, setSceneHandler, tokensAt, setStage, setOpsFeed, setOpsVisible, setTokenOverflow, setMonitor,
   get monitor() { return stage.monitor },
   avatarRenderer: stage.avatarRenderer, setAvatar,
+  transitions: stage.transitions, drawMunmapFade,
   get avatar() { return stage.avatar ? { ...stage.avatar } : null },
   get theme() { return stage.theme },
   get telemetry() { return stage.layoutAt(position).telemetry },

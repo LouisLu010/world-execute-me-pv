@@ -1,6 +1,7 @@
 import { type Context, Grid, mono, text } from '../engine/grid'
 import { HEIGHT, WIDTH } from '../engine/math'
 import { bootFeed, bootLayout, bootTelemetry, drawSandboxInit, drawStandby } from '../scenes/Scene1_SandboxInit'
+import { mathCueAt, mathFeed, mathInk, mathLayout, MathRomance, MATH_END } from '../scenes/Scene2_MathRomance'
 import { BOOT_END } from '../data/scene1'
 import { BPM, bandsAt } from './timeline'
 import { LYRIC_Y, type ShellId } from '../engine/wm'
@@ -13,7 +14,8 @@ import { defaults, patchTelemetry, type Telemetry } from '../engine/telemetry'
 import { header, tokenizer, stageName, drawOps, HEADER_H, OPS_W, type OpsFeed } from '../engine/instruments'
 import { frame } from './chrome'
 import { previewMonitor } from './monitor'
-import type { Overlay } from '../engine/renderer'
+import type { EffectPatch, Overlay } from '../engine/renderer'
+import { TransitionEngine, type DesktopCanvas, type TransitionOptions } from '../engine/TransitionEngine'
 
 export type SceneHandler = (clock: ReturnType<typeof sceneAt>) => {
   telemetry?: Partial<Telemetry>
@@ -23,6 +25,9 @@ export type SceneHandler = (clock: ReturnType<typeof sceneAt>) => {
   footers?: Partial<Record<ShellId, string>>
   depth?: number
   avatar?: AvatarPreview
+  theme?: ThemeName
+  fxDelta?: EffectPatch
+  transition?: TransitionOptions & { canvasA: DesktopCanvas; canvasB: DesktopCanvas }
 }
 
 export class Stage {
@@ -38,31 +43,42 @@ export class Stage {
   readonly handlers = new Map<number, SceneHandler>()
   depth: number | null = null
   readonly floating = new FloatingLayer()
+  readonly romance = new MathRomance()
+  readonly transitions = new TransitionEngine()
   readonly avatarRenderer = new AvatarRenderer(() => this.theme)
   avatar: AvatarPreview | null = null
 
   layoutAt(t: number) {
     const clock = sceneAt(t)
     const cue = this.handlers.get(clock.scene)?.(clock)
+    // Keep the boot and the two manual preview modes on the UI settings.
+    const visual = clock.scene > 1 && !this.monitor && !this.avatar ? cue : undefined
+    const avatar = this.avatar ?? cue?.avatar ?? null
     const boot = clock.scene === 1 && !this.monitor && !this.avatar && !cue?.avatar
-    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : undefined)
+    // Only the incoming desktop pre-rolls in the 100 ms lyric gap.
+    const math = !this.monitor && !avatar && (clock.scene === 2 || boot && t > BOOT_END) && t < MATH_END
+      ? mathCueAt(t) : undefined
+    const theme = visual?.theme ?? math?.theme ?? this.theme
+    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : math ? mathFeed : undefined)
     const ops = this.opsVisible ?? (feed ? feed.ops.length > 0 : this.monitor)
     const width = WIDTH - (ops ? OPS_W : 0)
-    const layout = bootLayout(t, this.depth ?? cue?.depth ?? null, width)
-    const base = boot ? bootTelemetry(t) : defaults
+    const depth = this.depth ?? cue?.depth ?? null
+    const layout = math ? { ...mathLayout(t, depth, width), boot: null } : bootLayout(t, depth, width)
+    const base = boot ? bootTelemetry(t) : math?.telemetry ?? defaults
     const telemetry = patchTelemetry(patchTelemetry(base, this.telemetry), cue?.telemetry ?? {})
     if (this.monitor) {
       telemetry.drm ??= 'LOCKED'
       telemetry.kvHit ??= '98.4%'
     }
     const layers = layout.layers.map(layer => ({
-      ...layer, process: cue?.footers?.[layer.id] ?? this.footers[layer.id] ?? '',
+      ...layer, process: cue?.footers?.[layer.id] ?? this.footers[layer.id] ?? (layer.id === 'DOCKER' ? math?.footers?.DOCKER : undefined) ?? '',
     }))
     return {
       ...layout, layers, clock, floating: this.floating.at(t), lyricY: LYRIC_Y,
       telemetry, width, ops, feed, stage: cue?.stage ?? (this.label || stageName(clock.scene)),
-      overflow: cue?.tokenOverflow ?? this.tokenOverflow ?? this.theme === 'panic',
-      avatar: this.avatar ?? cue?.avatar ?? null,
+      overflow: cue?.tokenOverflow ?? this.tokenOverflow ?? theme === 'panic',
+      theme, math, fxDelta: visual?.fxDelta ?? math?.fxDelta, transition: avatar ? undefined : visual?.transition,
+      avatar: avatar && visual?.theme ? { ...avatar, theme } : avatar,
     }
   }
 
@@ -70,16 +86,17 @@ export class Stage {
 }
 
 function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay {
-  const ink = themes[stage.theme]
+  const layout = stage.layoutAt(t)
+  const ink = layout.math ? mathInk(layout.theme, layout.math.current) : themes[layout.theme]
   ctx.fillStyle = ink.backdrop
   ctx.fillRect(0, 0, WIDTH, HEIGHT)
-  const layout = stage.layoutAt(t)
   stage.showingOps = layout.ops
   const bands = bandsAt(t, fft)
   const energy = Math.max(...bands.slice(0, 12))
   const { avatar, width } = layout
   const overlay: Overlay = {
     desktop: { x: 0, y: HEADER_H, w: width, h: LYRIC_Y - HEADER_H },
+    fxDelta: layout.fxDelta,
     draw(out) {
       header(out, ink, t, BPM, layout.stage, layout.telemetry, bands)
       if (layout.ops) drawOps(out, ink, t, layout.clock.scene, energy, layout.feed)
@@ -106,10 +123,11 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
   ctx.clip()
   for (const shell of layout.layers) {
     const { x, y, w, h } = shell.bounds
-    const accent = shell.level === 1 ? ink.cyan : shell.level === 2 ? ink.purple : ink.cream
+    const prison = layout.math?.segment === 'trapped' && shell.id === 'DOCKER'
+    const accent = prison ? '#e94a60' : shell.level === 1 ? ink.cyan : shell.level === 2 ? ink.purple : ink.cream
     ctx.save()
     ctx.globalAlpha = shell.opacity
-    ctx.fillStyle = shell.level === 1 ? ink.container : ink.title
+    ctx.fillStyle = prison ? '#240810' : shell.level === 1 ? ink.container : ink.title
     ctx.fillRect(x, y, w, h)
     ctx.lineWidth = 3
     ctx.strokeStyle = accent
@@ -121,12 +139,19 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
       ctx.font = '19px ' + mono
       ctx.fillStyle = ink.dim
       ctx.textAlign = 'left'
-      ctx.fillText(shell.process, x + 26, y + h - 28, available)
+      const lines = shell.process.split('\n')
+      lines.forEach((line, i) => ctx.fillText(line, x + 26, y + h - 28 + (i - (lines.length - 1) / 2) * 22, available))
     }
     ctx.restore()
   }
-  if (t < BOOT_END) drawSandboxInit(ctx, layout, { t, ink, bands, energy, avatar: stage.avatarRenderer })
-  else drawStandby(ctx, width, t, ink)
+  if (t < BOOT_END && layout.boot) drawSandboxInit(ctx, layout, { t, ink, bands, energy, avatar: stage.avatarRenderer })
+  else if (layout.transition) {
+    const { canvasA, canvasB, ...options } = layout.transition
+    stage.transitions.compose(ctx, overlay.desktop, canvasA, canvasB, { ...options, ink: options.ink ?? ink })
+  } else if (layout.math) {
+    stage.romance.draw(ctx, { width, windows: layout.windows, math: layout.math },
+      { t, ink, theme: layout.theme, bands, energy, avatar: stage.avatarRenderer }, stage.transitions)
+  } else drawStandby(ctx, width, t, ink)
   for (const p of layout.floating) {
     const { x, y, w, h } = p
     ctx.save()

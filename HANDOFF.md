@@ -2,7 +2,7 @@
 
 > **接手入口**　[LouisLu010/world-execute-me-pv](https://github.com/LouisLu010/world-execute-me-pv/tree/feat/deterministic-tui-engine) → `feat/deterministic-tui-engine` → [tui-engine/](tui-engine/)。Scene 1 初版基线为 [`af1c459`](https://github.com/LouisLu010/world-execute-me-pv/commit/af1c459ec0e3a4eed3295d153d61d633a17830fd)。默认分支 `main` 是项目介绍，`gpt-history-pv` 是独立作品。切换账号后先确认分支，再跑第 5 节的验收命令。
 >
-> **进度**　Scene 1 初版已验收。现已改用纯代码运镜，四段快剪和两处显示修复待验收。后续角色演出继续复用静态设定图的预处理数据，不引入外部视频。
+> **进度**　Scene 1 第二版（`d8b9046`）已验收并冻结，包含纯代码四段快剪、间奏英文过滤与日志留白修复。后续角色演出继续复用静态设定图的预处理数据，不引入外部视频。
 
 [视觉红线](#visual) · [文件地图](#files) · [核心接口](#api) · [进度与待修](#progress) · [运行与导出](#run) · [工作约束](#rules)
 
@@ -55,7 +55,8 @@ world-execute-me-pv/
     │   │   └── TelemetryWidgets.ts  五个可复用 Canvas 微组件及其类型
     │   ├── data/
     │   │   ├── lyrics.json        46 条歌词与间奏，五幕编号，部分含 subBeats
-    │   │   └── scene1.ts          第一幕绝对拍点、结束时间、两个词级落点
+    │   │   ├── scene1.ts          第一幕绝对拍点、结束时间、两个词级落点
+    │   │   └── scene2.ts          第二幕演出日志、历史标签、采样候选与容器文案
     │   ├── demo/
     │   │   ├── scene.ts           正式 Stage、场景分发、固定 HUD、外框与自由窗
     │   │   ├── timeline.ts        120 BPM、无音轨时长、64 个对数频带
@@ -76,17 +77,22 @@ world-execute-me-pv/
     │   │   ├── math.ts            尺寸、帧率、时码、PRNG、解析弹簧
     │   │   ├── renderer.ts        分辨率、后期、透视投影、Overlay 合成
     │   │   ├── telemetry.ts       字段校验、局部覆盖与顶栏排版
+    │   │   ├── TransitionEngine.ts  五种桌面转场与逐字符块熄灯
     │   │   ├── theme.ts           五套 Palette 与渐变色阶
     │   │   └── wm.ts              BSP 树、事件轨道、焦点、缩放与容器层
     │   └── scenes/
     │       ├── Scene1_SandboxInit.ts  第一幕窗格、镜头、日志和待机提示符
+    │       ├── Scene2_MathRomance.ts  第二幕拍点、转场、窗格和角色特写
+    │       ├── mathPlots.ts       超立方体、圆环面、正弦切线、分形与 RoPE 表盘
     │       └── terrain.ts         透视地形、ASCII 顶点与条纹日轮
     └── tests/
         ├── avatar.spec.ts         去底、加载失败、40 组 4K 组合与裁剪
         ├── browser.spec.ts        播放器、拖放 MP3、FX、跨时间像素一致性
         ├── monitor.spec.ts        分词还原、英文间奏、五组件与固定 HUD 的隔离
         ├── scene1.spec.ts         第一幕帧边界、32 柱、真实音轨与导出一致性
+        ├── scene2.spec.ts         第二幕切点、三次出场、HUD 隔离及双分辨率回放
         ├── stage.spec.ts          五幕切点、遥测、外框底栏和角色微调
+        ├── transitions.spec.ts    转场边界、HUD 隔离、主题与后期逐帧回放
         └── wm.spec.ts             BSP、弹簧连续性、根节点调整及容器留白
 ```
 
@@ -96,7 +102,7 @@ world-execute-me-pv/
 
 ## 3. 核心模块与真实函数签名
 
-[时间轴与导出钩子](#transport) · [场景注册](#scene) · [BSP 与浮窗](#wm) · [HUD 与后期](#hud) · [角色](#avatar) · [微组件](#widgets)
+[时间轴与导出钩子](#transport) · [场景注册](#scene) · [BSP 与浮窗](#wm) · [HUD 与后期](#hud) · [角色](#avatar) · [微组件](#widgets) · [转场与逐帧驱动](#transitions)
 
 <a id="transport"></a>
 
@@ -104,7 +110,7 @@ world-execute-me-pv/
 
 1. [main.ts](tui-engine/src/main.ts) 初始化字体、角色和调试控件，应用 URL 参数，尝试加载音轨，挂载 `window.pv` 并设 `window.__ready = true`。角色解码失败时 `__ready` 保持 `false`，原因写入 `window.__initError?: string`。音轨缺失可以回退，正式导出还要验证 `pv.fftAt(t)`。
 2. [renderer.ts](tui-engine/src/engine/renderer.ts) 的 `Renderer.render` 在逻辑坐标中调用 `Stage.draw`，先画桌面，后调用返回的 `Overlay.draw`。合成顺序见第 1 节。
-3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 由 `sceneAt(t)` 找到幕号及回调，合并 OPS 宽度、`bootLayout`、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。`t < BOOT_END` 调用 `drawSandboxInit`，其余时间调用 `drawStandby`，最后叠加自由浮窗。旧 Demo 循环已退出入口。
+3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 按幕选择 `bootLayout` 或 `mathLayout`，合并 OPS 宽度、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。第一幕调用 `drawSandboxInit`。后续幕优先处理回调的 `transition`，第二幕默认调用 `MathRomance.draw`，未编排处调用 `drawStandby`，最后叠加自由浮窗。
 4. [lyrics.ts](tui-engine/src/engine/lyrics.ts) 按 `time <= t < end` 检索，空档返回 `null`。`sceneAt(t)` 给出 `{ t, scene, start, localTime, lyric }`，幕内时间为 `t - start`。歌词的 `index` 从 0 起，`scene` 从 1 起。部分 JSON 条目有 `subBeats`，当前 `lyricAt` 的公开返回类型只声明 `time/end/scene/text/index`，需要细分拍点时按 `index` 查原表。
 
 以下 TypeScript 摘录按文件分组，`// window.pv` 表示浏览器对象的成员签名。`src/main.ts` 没有把这些 setter 作为 ES 模块函数导出。长返回类型用等价的类型组合、`ReturnType` 或类型索引表示。`Context` 来自 `src/engine/grid.ts`，即 `CanvasRenderingContext2D`。`Rect` 来自 `src/engine/wm.ts`，`Palette` 来自 `src/engine/theme.ts`。
@@ -169,6 +175,9 @@ export type SceneHandler = (clock: ReturnType<typeof sceneAt>) => {
   footers?: Partial<Record<ShellId, string>>
   depth?: number
   avatar?: AvatarPreview
+  theme?: ThemeName
+  fxDelta?: EffectPatch
+  transition?: TransitionOptions & { canvasA: DesktopCanvas; canvasB: DesktopCanvas }
 }
 ```
 
@@ -187,11 +196,11 @@ pv.seek(31.7)
 // 验完后调用 pv.setSceneHandler(2, null)
 ```
 
-**新增正式幕需要接两处。** 在 `src/scenes/` 内按第一幕组织独立布局与绘制函数。在 `Stage.layoutAt` 按 `clock.scene` 选择布局，在同文件 `scene` 的桌面分支选择对应绘制函数，复用外层 `Overlay`。现在所有幕都先取 `bootLayout`，29.6 秒之后只给空闲布局。只注册回调无法替换正式窗格。需要随构建生效的配置要写回源码。
+**新增正式幕需要接两处。** 在 `src/scenes/` 内组织独立布局与绘制函数。在 `Stage.layoutAt` 按 `clock.scene` 选择布局，在同文件 `scene` 的桌面分支选择对应绘制函数，复用外层 `Overlay`。第二幕可通过 `pv.layoutAt(t).math` 查看切点、镜头、转场进度、供电模式和后期增量。需要随构建生效的配置要写回源码。
 
 ```ts
 // src/engine/renderer.ts，Scene 是该模块内的回调类型
-export type Overlay = { desktop: Rect; draw: (ctx: Context) => void }
+export type Overlay = { desktop: Rect; fxDelta?: EffectPatch; draw: (ctx: Context) => void }
 type Scene = (ctx: Context, t: number, fftData?: Uint8Array) => Overlay | void
 export declare class Renderer {
   readonly canvas: HTMLCanvasElement
@@ -364,6 +373,7 @@ export type AvatarOptions = {
   mode: AvatarMode
   t: number
   audioEnergy: number
+  theme?: ThemeName
   quality?: number
   crop?: AvatarCrop
   zoom?: number
@@ -384,7 +394,7 @@ export declare class AvatarRenderer {
   load(url: string): Promise<void>
   get ready(): boolean
   describe(view: AvatarView): { crop: Rect; particles: number; pixels: number }
-  draw(ctx: Context, rect: Rect, options: AvatarOptions): void
+  draw(ctx: Context, rect: Rect, options: AvatarOptions, viewport?: Rect): void
 }
 ```
 
@@ -397,7 +407,9 @@ declare const pv: {
 }
 ```
 
-`Stage` 已创建并加载跟随当前主题的实例。场景中复用 `scene.avatar`，不要逐帧加载。独立实例默认主题回调返回 `'sandbox'`，初始化用 `await avatarRenderer.load(new URL('gpt.png', document.baseURI).href)`。`ready` 表示该实例的图谱已备好，全局 `__ready` 由 `src/main.ts` 统一控制。
+`Stage` 已创建并加载跟随当前主题的实例。场景中复用 `scene.avatar`，不要逐帧加载。可传 `options.theme` 指定本帧的配色，省略时沿用实例的主题回调。独立实例默认主题回调返回 `'sandbox'`，初始化用 `await avatarRenderer.load(new URL('gpt.png', document.baseURI).href)`。`ready` 表示该实例的图谱已备好，全局 `__ready` 由 `src/main.ts` 统一控制。
+
+`rect` 决定取景和缩放中心，`viewport` 决定裁剪边界，默认等于 `rect`。第二幕末尾用较小的取景框与完整窗格的裁剪边界，给 1.15 倍全身镜头的龙角和裙摆留出空间。
 
 ```ts
 // 在已有窗格绘制函数内，ctx、rect、t、energy 和 avatar 由调用方提供
@@ -505,6 +517,73 @@ drawUnitChecklist(ctx, rect, { t, ink, badgeSide: 'end', items: [
 
 曲线回调参数为每个历史采样时刻。矩阵支持 `NaN` / `Infinity` 告警和单格文字颜色。概率用 0–1，`selected` 从 0 开始。追踪与自检按 `at <= t` 显示。组件时间基准由调用者决定，`at` 与传入的 `t` 要在同一坐标系。
 
+<a id="transitions"></a>
+
+### 3.7 桌面转场与逐帧主题、后期
+
+[TransitionEngine.ts](tui-engine/src/engine/TransitionEngine.ts) 使用 [grid.ts](tui-engine/src/engine/grid.ts) 的 `Context`、[wm.ts](tui-engine/src/engine/wm.ts) 的 `Rect` 和 [theme.ts](tui-engine/src/engine/theme.ts) 的 `Palette`。
+
+```ts
+export type DesktopCanvas = HTMLCanvasElement | OffscreenCanvas
+export type WipeDirection = 'center' | 'left' | 'right' | 'top' | 'bottom'
+export type TransitionOptions = {
+  progress: number
+  seed?: number
+  ink?: Palette
+} & (
+  | { type: 'paneWipe'; direction?: WipeDirection }
+  | { type: 'ttySweep'; angleDeg?: number }
+  | { type: 'ttySwitch'; durationFrames?: number }
+  | { type: 'sliceTear' }
+  | { type: 'crtCollapse' }
+)
+export declare class TransitionEngine {
+  compose(ctx: Context, rect: Rect, canvasA: DesktopCanvas, canvasB: DesktopCanvas, options: TransitionOptions): void
+}
+export declare function drawMunmapFade(ctx: Context, rect: Rect, progress: number, seed: number, ink: Palette): void
+```
+
+- `Stage` 复用一个 `transitions` 实例。浏览器可调用 `pv.transitions.compose` 和 `pv.drawMunmapFade`。A、B 为不含 HUD 和后期的完整桌面画布，整张映射到逻辑坐标 `rect`。推荐按原生像素准备，开启 OPS 时为 `1772×944` 乘以 `scale`，关闭时为 `1920×944` 乘以 `scale`。两张源图都应按当前绝对时间或指定固定帧独立生成，不读取上一次的输出。
+- `progress` 限幅至 [0,1]，两端分别原样绘制 A 和 B，非有限值报错。独立调用时默认 `seed = 0`、`ink = themes.sandbox`。正式时间轴通过 `SceneHandler.transition` 传入选项与两张源图，默认取本帧主题，在 `overlay.desktop` 合成，再画自由浮窗。顶栏、TOKENIZER 和 OPS 始终由外层 `Overlay.draw` 绘制。
+- `paneWipe` 默认从中心向两侧推开，方向参数指定 B 的进入边。B 固定在原位，分割线将 A 按整数逻辑像素向外平移，裁剪框内始终保持原始字宽。源桌面与目标桌面应采用相同的原生分辨率。
+- `ttySweep` 以运动方向计角，默认 0° 向右，90° 向下，支持负角度。80 逻辑像素宽的波带先清掉原图文字，再铺当前主题的深色遮罩与滚动字符。前沿为白线，后沿逐渐淡出。
+- `ttySwitch` 默认 24 帧，传入实际总帧数 N 和 `progress = (n - startFrame) / N`。从 `floor(N / 2)` 起的两帧在进度 0.35–0.65 内显示 60 逻辑像素同步黑带、青白扫描线与 `tty2`。A 横移 +20、−16 逻辑像素，B 同时反向横移。
+- `sliceTear` 以约 36 逻辑像素的间距划分横带，种子控制相邻分界线位置。944 高的桌面共有 26 条，每条高 24–48 逻辑像素。奇数条向左，偶数条向右，起动延迟小于 0.035 进度，统一在 0.9 抽离完毕。
+- `crtCollapse` 前段汇光压缩，0.45–0.55 保留 2 逻辑像素白线和中心星芒。B 用 `easeOutExpo` 展开，0.55–0.72 之间全桌面白光的透明度从 0.75 按二次曲线衰减到 0，B 的亮度增益同步回落。
+- `drawMunmapFade` 覆盖在每帧新绘制的底图上，将桌面划为 28×16 页。卸载顺序从四周向内，触发进度按页坐标和种子扰动 ±0.06。单页在 0.25 进度内短暂亮起细暗青框，页内稀疏字符按当前进度和页种子重新采样，卸载后整页纯黑。
+- 从第 2 幕开始，回调可由 `clock.t` 计算 `theme`、`fxDelta` 和 `transition`。第一幕（含 29.6–29.7 秒空档）、手动 Monitor 和手动 Avatar 忽略这三项。回调指定的 `avatar` 可使用本帧主题，优先于桌面转场。`pv.layoutAt(t)` 可查看本帧主题与增量。`pv.theme`、主题选择器和后期滑块保存手动基准。
+- `Renderer.render` 按字段将有限增量加到手动基准，再按第 3.4 节限幅。省略的字段保持手动值。`chromatic` 优先于别名 `aberration`。屏震、色散、辉光和透视只处理桌面，扫描线、暗角与反色保持原有的全局顺序。
+
+**临时预览**　在 `tui-engine/` 启动 `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort`，打开 `http://127.0.0.1:5173/?t=29.7&ops=1&hud=0`，待 `window.__ready` 后在控制台执行。下例只在当前页面预览第 2 幕开头的 48 帧，刷新或调用 `pv.setSceneHandler(2, null)` 即恢复。
+
+```js
+const pv = window.pv
+function desktop(label, color) {
+  const canvas = new OffscreenCanvas(1772, 944)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 1772, 944)
+  ctx.fillStyle = '#65ffbd'
+  ctx.font = '700 32px "JetBrains Mono"'
+  ctx.fillText(label, 48, 96)
+  return canvas
+}
+const canvasA = desktop('tty1  /  ready', '#061010')
+const canvasB = desktop('tty2  /  online', '#030d0c')
+pv.setSceneHandler(2, ({ t }) => {
+  const progress = (t * 60 - 1782) / 48
+  if (progress > 1) return {}
+  return {
+    theme: 'sandbox',
+    fxDelta: { shake: 3 * Math.sin(Math.PI * progress) },
+    transition: { canvasA, canvasB, type: 'ttySweep', angleDeg: 24, progress, seed: 7 },
+  }
+})
+pv.renderFrame(1806)
+```
+
+运行 `npm test -- tests/transitions.spec.ts` 验证转场与乱序回放。本组包含 12 项测试，另有 34 项原有回归测试。第 5 节的 `npm run frames` 启动独立页面，正式导出前需要将编排接入源码并重新构建。
+
 <a id="progress"></a>
 
 ## 4. 当前开发进度与已知待修项
@@ -517,7 +596,7 @@ drawUnitChecklist(ctx, rect, { t, ink, badgeSide: 'end', items: [
 | 多主题和多层套娃 | 五主题、三层容器、独立进程底栏、震动、色散、反色和透视已验收。 |
 | AvatarRenderer（含 Prompt 2.5） | 五视角、四模式、特写渐隐、呼吸、红色故障脉冲、结纹标注、`quality` 及预览切换已验收。输入仍为单张静态三视图。 |
 | Prompt 2.8 | 阶段、迷你波形、TEMP、CTX、DRM、KV_HIT、OPS、Tokenizer Stream 和五个微组件已验收。 |
-| Scene 1 初版 | `[0.0, 29.6)`，共 1776 帧。默认 `01 / BOOT`、`SANDBOX`、`TEMP 0.70`、`CTX 4k/128k → 18k/128k`、`DRM LOCKED`、`KV_HIT 94.2%`。OPS 依次为 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV、FLASH_ATTN。 |
+| Scene 1 第二版（已冻结） | `[0.0, 29.6)`，共 1776 帧。默认 `01 / BOOT`、`SANDBOX`、`TEMP 0.70`、`CTX 4k/128k → 18k/128k`、`DRM LOCKED`、`KV_HIT 94.2%`。OPS 依次为 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV、FLASH_ATTN。 |
 
 **第一幕验收点**见 [scene1.ts](tui-engine/src/data/scene1.ts) 和 [Scene1_SandboxInit.ts](tui-engine/src/scenes/Scene1_SandboxInit.ts)。
 
@@ -533,7 +612,20 @@ drawUnitChecklist(ctx, rect, { t, ink, badgeSide: 'end', items: [
 | 29.0 | 1740 | 保持最后一个正面镜头，四窗向中心收拢 |
 | 29.6 / 29.7 | 1776 / 1782 | 第 1776 帧已进入待机，歌词空档 0.1 秒，之后进入第 2 幕时钟 |
 
-**尚未编排的画面**　`sceneAt` 的五幕起点为 0、29.7、74.2、103.5、147.6 秒。阶段依次为 `01 / BOOT`、`02 / INFERENCE`、`03 / POLYMORPH`、`04 / DETACHED`、`05 / BREACH`。第 2–5 幕已有歌词、阶段名和时钟，主桌面仍是等待输入的光标。`06 / RELEASE` 可作为阶段文案，当前歌词表只有五个幕号。
+### 第二幕待验收
+
+正式编排见 [Scene2_MathRomance.ts](tui-engine/src/scenes/Scene2_MathRomance.ts)。歌词索引 5–16，时间范围 `[29.7, 74.1)`。固定 HUD 显示 `02 / INFERENCE`，CTX 从 24k 走到 68k，音频频带驱动切线振幅和遥测。所有时刻均按绝对秒数采样。
+
+| 秒 | 画面与复查点 |
+| --- | --- |
+| 29.6–30.05 | 中央推门从第一幕收拢后的提示符展开。29.7 秒切换 HUD，主窗投影超立方体。 |
+| 33.4 / 37.0 / 40.6 | 每次用 21 帧斜扫切到圆环面、示波器、曼德勃罗。35–36.7 秒为眼部特写，43 秒锁帧。 |
+| 44.5–51.7 | 依据音轨低频峰值切换 AC 全连接与 DC 下三角掩码。47.7 秒起 TEMP 1.45，蓝图随桌面偏航。 |
+| 51.7 / 55.1 | 恢复 TEMP 0.70，回溯 Git 和 RoPE 表盘，随后合并两个分支。 |
+| 59.6 / 62.5 / 66.9 / 69.3 | 六路采样、两行路由提示、确认框、自动输入 Y 并闪白。 |
+| 70.6–74.1 | `zoomOut(70.6, 1)`，全身镜头拉远。DOCKER 左下角分两行显示邻居状态。 |
+
+第三至第五幕起点为 74.2、103.5、147.6 秒，尚未编排的桌面使用待机光标。
 
 ### 本轮变更与下一步
 
@@ -541,7 +633,7 @@ drawUnitChecklist(ctx, rect, { t, ink, badgeSide: 'end', items: [
 - `src/engine/instruments.ts` 单独显示以 `[` 开头的条目。去掉方括号和破折号后的备注，居中显示英文状态，跳过高亮、ID 与溢出字节。复查 14.8、133.6、192.6、207.6 秒。原始歌词与 `tokensAt` 的逐句还原能力不变。
 - `01  inference.metrics` 日志底部多留 6 逻辑像素，滚动文字在触边前淡出。两种窗格宽度都保留间距。分片窗沿用原有滚动方式。
 
-**路线图**　验收第一幕纯代码运镜 → Scene 2 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
+**路线图**　Scene 2 验收 → Scene 3 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
 
 <a id="run"></a>
 
@@ -584,7 +676,7 @@ npm run frames -- --start 1450 --count 1 --scale 2 --out frames/world-4k
 
 **画风回归参考**
 
-以下是纯代码快剪版本在 Linux、Node 24.22.3、Chromium 156.0.8078.79 环境导出的原生 PNG。可用 `sha256sum frames/*-4k/*.png` 对照。不同字体、浏览器、解码器或 PNG 编码器可能改变文件哈希，跨环境请同时目检。本版 34 项测试通过，第一幕在 1080p 和 4K 各取 17 帧，在同一浏览器环境比较真实 FFT 下预览和反向导帧的完整 RGBA。
+以下是纯代码快剪版本在 Linux、Node 24.22.3、Chromium 156.0.8078.79 环境导出的原生 PNG。可用 `sha256sum frames/*-4k/*.png` 对照。不同字体、浏览器、解码器或 PNG 编码器可能改变文件哈希，跨环境请同时目检。快剪基线的 34 项测试通过，第一幕在 1080p 和 4K 各取 17 帧，在同一浏览器环境比较真实 FFT 下预览和反向导帧的完整 RGBA。
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -600,6 +692,20 @@ npm run frames -- --start 0 --count 1776 --scale 1 --out frames/scene1-cuts
 ffmpeg -n -framerate 60 -start_number 0 -i frames/scene1-cuts/%06d.png -i public/bgm.mp3 \
   -map 0:v:0 -map 1:a:0 -t 29.6 -c:v libx264 -crf 14 -pix_fmt yuv420p \
   -c:a aac -b:a 192k -movflags +faststart frames/scene1-cuts.mp4
+```
+
+### 导出第二幕 1080p60 带声预览
+
+在 `tui-engine/` 执行。使用仓库的 `public/bgm.mp3` 同时驱动 FFT 和合成音轨。第 1782–4445 帧共 2664 帧。若需检查推门的前六帧，从 [29.6 秒](http://127.0.0.1:5173/?t=29.6&hud=0) 播放。
+
+```bash
+npm run build
+npm run frames -- --start 1782 --count 2664 --scale 1 --out frames/scene2
+ffmpeg -n -framerate 60 -start_number 1782 -i frames/scene2/%06d.png \
+  -ss 29.7 -i public/bgm.mp3 -map 0:v:0 -map 1:a:0 -t 44.4 \
+  -vf scale=out_color_matrix=bt709:flags=accurate_rnd -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -c:v libx264 -crf 14 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k \
+  -movflags +faststart frames/scene2.mp4
 ```
 
 ### 导出带声片段

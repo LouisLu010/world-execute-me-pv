@@ -15,6 +15,7 @@ export type AvatarOptions = {
   mode: AvatarMode
   t: number
   audioEnergy: number
+  theme?: ThemeName
   quality?: number
   crop?: AvatarCrop
   zoom?: number
@@ -384,7 +385,8 @@ export class AvatarRenderer {
     return { crop: { ...map.crop }, particles: map.targets.length, pixels: map.mask.length }
   }
 
-  draw(ctx: Context, rect: Rect, options: AvatarOptions) {
+  // A padded camera can fit the drawing inside rect while clipping to the full viewport.
+  draw(ctx: Context, rect: Rect, options: AvatarOptions, viewport: Rect = rect) {
     if (!this.maps) throw Error('Await AvatarRenderer.load() before drawing')
     if (rect.w <= 0 || rect.h <= 0) return
     const { view, mode, t, tintColor, crop = 'full', zoom = 1, panX = 0, panY = 0, tiltDeg = 0 } = options
@@ -402,11 +404,11 @@ export class AvatarRenderer {
     const box = fit(rect, map, crop)
     const pulse = (0.5 + 0.5 * Math.cos(4 * Math.PI * t)) ** 5
     const beat = energy * (0.16 + 0.52 * energy ** 3 + 0.32 * pulse)
-    const ink = inks(this.theme(), tintColor)
+    const ink = inks(options.theme ?? this.theme(), tintColor)
     ctx.save()
     try {
       ctx.beginPath()
-      ctx.rect(rect.x, rect.y, rect.w, rect.h)
+      ctx.rect(viewport.x, viewport.y, viewport.w, viewport.h)
       ctx.clip()
       // Measure once before zooming. Keep the dot lattice fixed to the drawing
       // so that a fractional push never requantizes every Braille character.
