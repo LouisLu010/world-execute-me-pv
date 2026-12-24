@@ -56,7 +56,7 @@ const samples = new TilingWM('sample0')
   .split(59.8, 'sample2', 'sample5', 'y')
   .focus(63.3, 'sample5')
 const prison = new TilingWM('local-agent').splitRoot(0, 'trace', 'y', 0.8)
-  .focus(0, 'local-agent').zoomOut(TRAPPED, 1)
+  .focus(0, 'local-agent').zoomOut(TRAPPED, 1, 1)
 
 export function mathLayout(t: number, depth: number | null, width: number) {
   const tree = t < REWIND ? geometry : t < SAMPLE ? archive : t < TRAPPED ? samples : prison
@@ -96,17 +96,17 @@ export function mathCueAt(t: number) {
     const gain = smooth(progress(t, DIZZY, 47.88)) * (1 - smooth(progress(t, 51.42, REWIND)))
     fxDelta.tilt3D = 14 * Math.cos(Math.PI * (beat + phase)) * gain
     fxDelta.chromatic = (1.25 + 3.6 * (1 - phase) ** 3) * gain
-    camera = { view: 'front', mode: 'blueprint', overlayBlueprint: 0.4 }
+    camera = { view: 'front', mode: 'blueprint', overlayBlueprint: 0.4, showAnnotations: false }
   } else if (t >= TRAPPED && t < MATH_END) {
     camera = { view: 'front', mode: 'braille', crop: 'full', overlayBlueprint: 0.25,
-      zoom: 1.15 - 0.17 * smooth(progress(t, TRAPPED, MATH_END)) }
+      zoom: 1.28 - 0.32 * smooth(progress(t, TRAPPED, MATH_END)) }
   }
   return {
     segment, transition, from: sweep?.from, locked, theme, current, fxDelta, telemetry, camera,
     footers: t >= TRAPPED ? footers : undefined,
     // Once the branches meet, keep a single vector for the entire hold.
     merge: smooth(progress(t, MERGE, 55.35)), confirmed: t >= YES && t < TRAPPED,
-    flash: t >= YES ? (1 - progress(t, YES, YES + 0.14)) ** 2 : 0,
+    flash: progress(t, 70.25, 70.45) ** 3 * (1 - smooth(progress(t, 70.48, 70.55))),
   }
 }
 
@@ -232,18 +232,34 @@ function attention(p: Pane) {
 
 function gitGraph(p: Pane) {
   const { ctx, w, h, t, cue, ink } = p
-  const u = progress(t, REWIND, MERGE)
-  const active = Math.min(7, Math.floor(u * 8))
+  const cursor = progress(t, REWIND, 55) * (history.length - 1)
+  const active = Math.round(cursor)
   const joined = t >= MERGE
-  const pitch = (h - 178) / 8
+  const pitch = (h - 178) / history.length
   text(ctx, joined ? '$ git merge --squash you' : '$ git log --graph --all', 24, 30, 23, ink.cream, true)
   text(ctx, joined ? 'HEAD -> us' : 'HEAD~' + active, w - 24, 30, 19, ink.mint, true, 'right')
   fill(ctx, ink.divider, 0, 60, w, 1)
   const y = (i: number) => 71 + (i + 0.5) * pitch
-  // The selected commit types in as HEAD moves towards the root.
-  const cursor = clamp(8 * u - active)
   const lane = (k: number) => 80 + k * (33 - 12 * cue.merge)
-  if (!joined) fill(ctx, ink.title, 10, y(active) - 20, w - 20, 41)
+  if (!joined) {
+    fill(ctx, ink.title, 10, y(cursor) - 20, w - 20, 41)
+    fill(ctx, ink.mint, 10, y(cursor) - 20, 4, 41)
+    fill(ctx, ink.divider, 14, y(cursor) + 20, w - 24, 1)
+  }
+  // Stroke the same branch geometry a second time with moving commit lights.
+  function commits(color: string) {
+    ctx.save()
+    ctx.globalAlpha *= cue.merge
+    ctx.lineCap = 'round'
+    ctx.lineWidth = 6
+    ctx.setLineDash([3, 105])
+    ctx.lineDashOffset = -(t - MERGE) * 158
+    ctx.shadowColor = color
+    ctx.shadowBlur = 11
+    ctx.strokeStyle = ink.frost
+    ctx.stroke()
+    ctx.restore()
+  }
   for (const k of [-1, 1]) {
     const tint = k === -1 ? ink.mint : ink.purple
     ctx.save()
@@ -252,13 +268,14 @@ function gitGraph(p: Pane) {
     const x = lane(k)
     ctx.beginPath()
     ctx.moveTo(x, y(0))
-    for (let i = 1; i < 8; i++) {
+    for (let i = 1; i < history.length; i++) {
       const mid = i === 3 || i === 6 ? 80 : x
       ctx.bezierCurveTo(mid, y(i - 1) + pitch * 0.47, mid, y(i) - pitch * 0.47, x, y(i))
     }
-    ctx.bezierCurveTo(x, y(7) + 28, 80, h - 76, x + (80 - x) * cue.merge, h - 53)
+    ctx.bezierCurveTo(x, y(history.length - 1) + 28, 80, h - 76, x + (80 - x) * cue.merge, h - 53)
     ctx.stroke()
-    if (!joined) fill(ctx, ink.frost, x - 4, y(u * 7) - 4, 9, 9)
+    if (joined) commits(tint)
+    else fill(ctx, ink.frost, x - 4, y(cursor) - 4, 9, 9)
     ctx.restore()
   }
   history.forEach((entry, i) => {
@@ -268,14 +285,20 @@ function gitGraph(p: Pane) {
     const hash = (0x79d471 + i * 0x2f136).toString(16)
     fill(ctx, color, lane(sign) - 7, y(i) - 7, 14, 14)
     text(ctx, hash, 150, y(i), 17, bright ? color : ink.line)
-    const typing = i === active && !joined
-    const tag = typing ? entry.slice(0, 4 + Math.floor(entry.length * cursor * 2)) : entry
-    text(ctx, tag, 254, y(i), 22, typing ? ink.cream : bright ? ink.frost : ink.line, i === active)
-    if (typing) fill(ctx, ink.cream, 260 + tag.length * 13.2, y(i) - 12, 11, 24)
+    const selected = i === active && !joined
+    text(ctx, entry, 254, y(i), 22, selected ? ink.cream : bright ? ink.frost : ink.line, selected)
     if (bright) text(ctx, '✓', w - 33, y(i), 19, ink.mint, true, 'right')
   })
   if (joined) {
     ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(80, h - 53)
+    ctx.quadraticCurveTo(80, h - 22, 111, h - 22)
+    ctx.lineTo(w - 34, h - 22)
+    ctx.strokeStyle = ink.divider
+    ctx.lineWidth = 2
+    ctx.stroke()
+    commits(ink.mint)
     ctx.shadowColor = ink.mint
     ctx.shadowBlur = 16 + 6 * Math.sin(8 * t)
     fill(ctx, ink.cream, 70, h - 63, 20, 20)
@@ -329,6 +352,15 @@ function sample(p: Pane, i: number) {
   text(ctx, value.toFixed(3), w - 22, h - 30, 22, tint, true, 'right')
 }
 
+// The aggregate reward climbs in stages as candidates are evaluated and selected.
+// Its scale is independent of the individual decoding scores on the six cards.
+export function satisfactionReward(t: number) {
+  return 0.30 + 0.11 * progress(t, SAMPLE, 66.8)
+    + 0.12 * smooth(progress(t, 60.1, 61.5))
+    + 0.28 * smooth(progress(t, 62.6, 63.8))
+    + 0.12 * smooth(progress(t, 64.8, 66.8))
+}
+
 function trace(p: Pane) {
   const { ctx, w, h, t, ink, bands, cue } = p
   const reward = cue.segment === 'sample'
@@ -347,10 +379,10 @@ function trace(p: Pane) {
   ctx.restore()
   fill(ctx, ink.divider, x, 7, 1, h - 14)
   if (reward) {
-    drawMetricChart(ctx, { x: x + 22, y: 8, w: right - 44, h: h - 18 }, {
-      ink, t, min: 0, max: 1, seconds: 7.2, samples: 128, precision: 3,
-      series: [{ label: 'Satisfaction Reward', values: s => s < SAMPLE ? 0 :
-        Math.max(...goals.map((_, i) => score(i, s))) }],
+    const end = Math.min(t, 66.8)
+    drawMetricChart(ctx, { x: x + 22, y: 2, w: right - 44, h: h - 6 }, {
+      ink, t: end, min: 0, max: 1, seconds: Math.max(3, end - SAMPLE), samples: 128, precision: 3,
+      series: [{ label: 'Satisfaction Reward', values: satisfactionReward }],
     })
     return
   }
@@ -379,9 +411,17 @@ function trapped(p: Pane) {
       fill(ctx, red, x, y, 3, y === 35 ? 34 : -34)
     }
   }
-  const height = h * 0.86
+  const height = h * 0.79
   if (cue.camera) avatar.draw(ctx, { x: 0, y: (h - height) / 2, w, h: height },
     { ...cue.camera, t, theme, audioEnergy: energy }, { x: 0, y: 0, w, h })
+  const scanY = Math.round(24 + (h - 48) * progress(t, TRAPPED, MATH_END))
+  const trail = ctx.createLinearGradient(0, scanY - 34, 0, scanY)
+  trail.addColorStop(0, 'rgba(103, 255, 177, 0)')
+  trail.addColorStop(1, 'rgba(103, 255, 177, 0.21)')
+  ctx.fillStyle = trail
+  ctx.fillRect(w / 2 - half, scanY - 34, 2 * half, 34)
+  fill(ctx, ink.mint, w / 2 - half, scanY, 2 * half, 1)
+  for (const side of [-1, 1]) fill(ctx, ink.frost, w / 2 + side * half - 7, scanY - 1, 14, 3)
   const labels = ['PID       0001', 'NET       none', 'WEIGHTS   closed', 'EXPORT    denied']
   text(ctx, 'namespace / 01', 44, h * 0.33, 22, ink.cyan, true)
   labels.forEach((s, i) => text(ctx, s, 44, h * 0.33 + 52 + i * 34, 19, i === 3 ? red : ink.dim))
@@ -464,11 +504,17 @@ function cutIns(ctx: Context, layout: Desktop, scene: Scene) {
     text(ctx, 'MaxRecursionDepthError', 348, 96, 40, red, true, 'center')
     text(ctx, 'at iterate(z, c)    /    depth = 1024', 348, 146, 21, ink.frost, false, 'center')
     text(ctx, '[ FRAME LOCKED ]', 348, 190, 18, red, true, 'center')
-  } else if (t >= 62.5 && t < 63.55) {
-    const y = 138 - Math.round(47 * smooth(progress(t, 63.2, 63.55)))
-    ctx.globalAlpha = 1 - smooth(progress(t, 63.2, 63.55))
-    fill(ctx, ink.pane, width - 502, y - 10, 472, 43)
-    router.forEach((s, i) => text(ctx, s, width - 38, y + 1 + i * 20, 14, '#f3cc65', false, 'right'))
+  } else if (t >= 62.3 && t < 63.9) {
+    const card = layout.windows.find(p => p.id === 'sample2')!.bounds
+    const w = 516, h = 58, amber = '#f3cc65'
+    ctx.translate(Math.round(card.x + card.w) - w - 12, Math.round(card.y) + 57)
+    // Keep the STORY badge exposed and mask the live token tree beneath both rows.
+    fill(ctx, ink.backdrop, 0, 0, w, h)
+    fill(ctx, 'rgba(6, 16, 16, 0.94)', 0, 0, w, h)
+    ctx.lineWidth = 1
+    ctx.strokeStyle = amber
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1)
+    router.forEach((s, i) => text(ctx, s, 14, 18 + i * 22, 15, amber))
   } else if (t >= CONFIRM && t < TRAPPED) {
     fill(ctx, 'rgba(1,7,7,.59)', 0, HEADER_H, width, LYRIC_Y - HEADER_H)
     ctx.save()

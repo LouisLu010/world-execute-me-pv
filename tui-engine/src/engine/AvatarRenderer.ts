@@ -24,6 +24,7 @@ export type AvatarOptions = {
   panY?: number
   tiltDeg?: number
   overlayBlueprint?: number
+  showAnnotations?: boolean
   tintColor?: string
   glitch?: number
   scanProgress?: number
@@ -451,7 +452,9 @@ export class AvatarRenderer {
         }
         scan(ctx, layers[0], box, k, horizontal, ink, energy)
         shimmer(ctx, map, box, t, beat, k, horizontal, ink)
-        if (crop === 'full') annotate(ctx, map, this.maps.all3, box, rect, k, horizontal, ink)
+        if (crop === 'full' && options.showAnnotations !== false) {
+          annotate(ctx, map, this.maps.all3, box, rect, k, horizontal, ink)
+        }
         if (crop === 'sigil' && k > 0) {
           const { x, y } = landmark(box, map, sheet, sigil[0], sigil[1])
           const pos = horizontal ? (x - box.x) / box.w : (y - box.y) / box.h

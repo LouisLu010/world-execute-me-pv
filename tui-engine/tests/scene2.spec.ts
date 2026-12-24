@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { Stage } from '../src/demo/scene'
 import { footers, history, router, traces } from '../src/data/scene2'
 import { lyricAt } from '../src/engine/lyrics'
-import { attentionCell, mathCueAt, mathLayout } from '../src/scenes/Scene2_MathRomance'
+import { attentionCell, mathCueAt, mathLayout, satisfactionReward } from '../src/scenes/Scene2_MathRomance'
 import { sineAt, tesseractAt } from '../src/scenes/mathPlots'
 
 const cue = (n: number) => mathCueAt(n / 60)
@@ -88,7 +88,7 @@ test('exactly three character intervals, with camera motion, temperature and ±1
   expect(cue(2201).camera!.panX!).toBeGreaterThan(cue(2100).camera!.panX!)
   expect(cue(2861).telemetry.temp).toBe(0.7)
   expect(cue(2862)).toMatchObject({
-    camera: { view: 'front', mode: 'blueprint', overlayBlueprint: 0.4 },
+    camera: { view: 'front', mode: 'blueprint', overlayBlueprint: 0.4, showAnnotations: false },
     telemetry: { temp: 1.45, highlight: 'temp' },
   })
   const tilts = Array.from({ length: 240 }, (_, i) => cue(2862 + i).fxDelta.tilt3D!)
@@ -96,8 +96,17 @@ test('exactly three character intervals, with camera motion, temperature and ±1
   expect(Math.min(...tilts)).toBeCloseTo(-14, 1)
   expect(cue(3102)).toMatchObject({ telemetry: { temp: 0.7, highlight: false }, segment: 'git' })
   expect(cue(3102).fxDelta).toEqual({})
-  expect(cue(4236).camera).toMatchObject({ view: 'front', mode: 'braille', crop: 'full', zoom: 1.15, overlayBlueprint: 0.25 })
-  expect(cue(4445).camera!.zoom).toBeCloseTo(0.98, 4)
+  expect(cue(4236).camera).toMatchObject({ view: 'front', mode: 'braille', crop: 'full', zoom: 1.28, overlayBlueprint: 0.25 })
+  expect(cue(4341).camera!.zoom).toBeCloseTo(1.12)
+  expect(cue(4445).camera!.zoom).toBeCloseTo(0.96, 4)
+})
+
+test('reward rises independently from 0.30 to 0.93 and holds during confirmation', () => {
+  const samples = Array.from({ length: 433 }, (_, i) => satisfactionReward((3576 + i) / 60))
+  expect(samples[0]).toBeCloseTo(0.30)
+  expect(samples.every((n, i) => i === 0 || n > samples[i - 1])).toBe(true)
+  expect(samples.at(-1)).toBeCloseTo(0.93)
+  expect(satisfactionReward(69.3)).toBe(samples.at(-1))
 })
 
 test('squash, BSP fan-out, confirmation, flash and two-line container footer', () => {
@@ -111,15 +120,54 @@ test('squash, BSP fan-out, confirmation, flash and two-line container footer', (
   expect(panes).toHaveLength(6)
   expect(panes.every(p => p.opacity === 1 && p.bounds.h > 320 && p.bounds.w > 540)).toBe(true)
   expect(cue(4157).confirmed).toBe(false)
-  expect(cue(4158)).toMatchObject({ confirmed: true, flash: 1 })
-  expect(cue(4167).flash).toBe(0)
+  expect(cue(4158)).toMatchObject({ confirmed: true, flash: 0 })
+  expect(cue(4215).flash).toBe(0)
+  expect(cue(4227).flash).toBe(1)
+  expect(cue(4230).flash).toBeGreaterThan(0.7)
+  expect(cue(4233).flash).toBe(0)
   expect(layout(70.6)).toMatchObject({ docker: 0, depth: 1 })
+  const pullback = Array.from({ length: 61 }, (_, i) => layout((4236 + i) / 60))
+  expect(pullback[15].docker).toBeCloseTo(0.15625)
+  expect(pullback[30].docker).toBeCloseTo(0.5)
+  expect(pullback[45].docker).toBeCloseTo(0.84375)
+  expect(pullback[60].docker).toBe(1)
+  expect(pullback.every(({ windows }, i) => !i || windows[0].bounds.w < pullback[i - 1].windows[0].bounds.w)).toBe(true)
+  expect(mathLayout(71.1, 0, 1772).docker).toBe(0)
   const stage = new Stage()
   const end = stage.layoutAt(73.4)
   expect(end.docker).toBe(1)
   expect(end.layers[0]).toMatchObject({ id: 'DOCKER', process: footers.DOCKER })
   expect(footers.DOCKER.split('\n')).toHaveLength(2)
   expect(stage.layoutAt(70.59).layers).toEqual([])
+})
+
+test('git scans complete rows, then commit lights and the audio-driven clock stay in motion', async ({ page }) => {
+  await page.goto('/?hud=0&scale=1')
+  await page.waitForFunction(() => window.__ready)
+  const result = await page.evaluate(async () => {
+    const pv = window.pv, ctx = pv.canvas.getContext('2d')!
+    const rows: string[] = [], heads: string[] = []
+    const write = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (s, x, y, width) {
+      if (/^\d{4} /.test(s)) rows.push(s)
+      if (/^HEAD~/.test(s)) heads.push(s)
+      write.call(this, s, x, y, width)
+    }
+    for (const n of [3102, 3180, 3300]) pv.renderFrame(n)
+    CanvasRenderingContext2D.prototype.fillText = write
+    const hash = async (x: number, y: number, w: number, h: number) =>
+      new Uint8Array(await crypto.subtle.digest('SHA-256', ctx.getImageData(x, y, w, h).data)).join()
+    const sample = async (n: number, level: number) => {
+      pv.renderFrame(n, new Uint8Array(2048).fill(level))
+      return { branch: await hash(165, 730, 660, 20), clock: await hash(1150, 250, 380, 380) }
+    }
+    return { rows, heads, first: await sample(3360, 0), last: await sample(3570, 0), loud: await sample(3570, 255) }
+  })
+  expect(result.rows).toEqual([...history, ...history, ...history])
+  expect(result.heads).toEqual(['HEAD~0', 'HEAD~3', 'HEAD~7'])
+  expect(result.first.branch).not.toBe(result.last.branch)
+  expect(result.first.clock).not.toBe(result.last.clock)
+  expect(result.last.clock).not.toBe(result.loud.clock)
 })
 
 test('rendered character calls, router rows, frozen fractal, audio response and fixed HUD', async ({ page }) => {
@@ -133,14 +181,19 @@ test('rendered character calls, router rows, frozen fractal, audio response and 
       shots.push([options.t, options.mode, options.crop ?? 'full'])
       original(c, r, options, viewport)
     }
-    const labels: string[] = []
+    const labels: [number, string, number][] = []
+    const annotations: string[] = []
+    let frame = 0
     const write = CanvasRenderingContext2D.prototype.fillText
     CanvasRenderingContext2D.prototype.fillText = function (s, x, y, width) {
-      if (/^\[(ROUTER|BILLING)\]/.test(s)) labels.push(s)
+      if (/^\[(ROUTER|BILLING)\]/.test(s)) labels.push([frame, s, this.getTransform().transformPoint({ x, y }).y])
+      if (/^(HORN_ARRAY|WING_SPAN|OPENAI_SIGIL|TAIL_MESH)$/.test(s)) annotations.push(s)
       write.call(this, s, x, y, width)
     }
-    for (const n of [2099, 2100, 2202, 2861, 2862, 3102, 3749, 3750, 3814, 4235, 4236, 4446]) pv.renderFrame(n)
+    for (frame of [2099, 2100, 2202, 2861, 2862, 3102, 3737, 3738, 3750, 3833, 3834, 4235, 4236, 4446]) pv.renderFrame(frame)
     pv.avatarRenderer.draw = original
+    const duringScene = annotations.length
+    original(ctx, { x: 0, y: 0, w: 1200, h: 640 }, { t: 47.7, view: 'front', mode: 'blueprint', audioEnergy: 0 })
     CanvasRenderingContext2D.prototype.fillText = write
     const hash = async (x: number, y: number, w: number, h: number) =>
       new Uint8Array(await crypto.subtle.digest('SHA-256', ctx.getImageData(x, y, w, h).data)).join()
@@ -155,7 +208,7 @@ test('rendered character calls, router rows, frozen fractal, audio response and 
     const hold = await projection()
     const hud = () => Promise.all([hash(0, 0, 1920, 58), hash(0, 1002, 1920, 78), hash(1772, 58, 148, 944)])
     const samples = []
-    for (const n of [2892, 4314]) {
+    for (const n of [2892, 4230, 4266, 4314]) {
       pv.renderFrame(n)
       const before = await hud()
       const fx = pv.setEffects({})
@@ -165,10 +218,16 @@ test('rendered character calls, router rows, frozen fractal, audio response and 
       pv.setEffects(fx)
       samples.push({ before, after })
     }
-    return { shots, labels, silent, loud, lock, hold, samples, theme: pv.theme }
+    return { shots, labels, annotations, duringScene, silent, loud, lock, hold, samples, theme: pv.theme }
   })
   expect(result.shots).toEqual([[35, 'braille', 'eyes'], [47.7, 'blueprint', 'full'], [70.6, 'braille', 'full']])
-  expect(result.labels).toEqual(router)
+  expect(result.duringScene).toBe(0)
+  expect(result.annotations).toEqual(['HORN_ARRAY', 'WING_SPAN', 'OPENAI_SIGIL', 'TAIL_MESH'])
+  expect(result.labels.map(([n, s]) => [n, s])).toEqual([3738, 3750, 3833].flatMap(n => router.map(s => [n, s])))
+  const titleBottom = layout(62.3).windows.find(w => w.id === 'sample2')!.bounds.y + 49
+  const rows = result.labels.map(([, , y]) => y)
+  expect(Math.min(...rows)).toBeGreaterThan(titleBottom + 8)
+  expect(new Set(rows).size).toBe(2)
   expect(result.silent).not.toEqual(result.loud)
   expect(result.lock).toEqual(result.hold)
   for (const { before, after } of result.samples) expect(before).toEqual(after)
@@ -184,7 +243,7 @@ for (const scale of [1, 2]) {
     const result = await page.evaluate(async scale => {
       const pv = window.pv
       const times = [1775, 1782, 1900, 2014, 2100, 2230, 2310, 2446, 2580, 2670, 2700, 2892, 3102, 3312,
-        3588, 3750, 4158, 4251, 4445, 4452]
+        3420, 3569, 3588, 3738, 3750, 3833, 4008, 4158, 4230, 4251, 4266, 4296, 4445, 4452]
       const baseline = pv.setEffects({})
       const hashes = new Map<number, string>()
       const failures = []
@@ -199,10 +258,11 @@ for (const scale of [1, 2]) {
       for (const n of [...shuffle, ...times.reverse()]) {
         if (await read(n, true) !== hashes.get(n)) failures.push(n)
       }
-      return { failures, unique: new Set(hashes.values()).size, fft: pv.fftAt(51.7)?.length, baseline, after: pv.setEffects({}) }
+      return { failures, unique: new Set(hashes.values()).size, count: times.length,
+        fft: pv.fftAt(51.7)?.length, baseline, after: pv.setEffects({}) }
     }, scale)
     expect(result.fft).toBe(2048)
-    expect(result.unique).toBe(20)
+    expect(result.unique).toBe(result.count)
     expect(result.failures).toEqual([])
     expect(result.after).toEqual(result.baseline)
     expect(errors).toEqual([])

@@ -97,7 +97,7 @@ export class TilingWM {
   private tracks: Track[] = []
   private active = new Map<string, Track>()
   private poses: Map<string, Pane>
-  private events: { t: number; depth: number; focus: string; zoom: string | null }[] = []
+  private events: { t: number; depth: number; focus: string; zoom: string | null; zoomDuration?: number }[] = []
   private axes = new Map<string, Axis>()
 
   constructor(first: string) {
@@ -167,14 +167,15 @@ export class TilingWM {
     return this.update(t, id ?? undefined)
   }
 
-  zoomOut(t: number, show: boolean | number) {
+  zoomOut(t: number, show: boolean | number, duration?: number) {
     this.check(t)
     checkDepth(Number(show))
+    if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0)) throw RangeError('Invalid zoom duration')
     this.depth = Number(show)
-    return this.update(t)
+    return this.update(t, undefined, false, duration)
   }
 
-  private update(t: number, focus?: string, initial = false) {
+  private update(t: number, focus?: string, initial = false, zoomDuration?: number) {
     const next = target(this.tree, this.floats, this.zoomed)
     for (const id of new Set([...this.poses.keys(), ...next.keys()])) {
       const old = this.poses.get(id)
@@ -198,7 +199,7 @@ export class TilingWM {
     }
     this.poses = next
     const selected = [...this.floats.keys()].at(-1) ?? this.zoomed ?? focus ?? next.keys().next().value!
-    this.events.push({ t, depth: this.depth, focus: selected, zoom: this.zoomed })
+    this.events.push({ t, depth: this.depth, focus: selected, zoom: this.zoomed, zoomDuration })
     return this
   }
 
@@ -209,7 +210,10 @@ export class TilingWM {
     for (const e of this.events) {
       if (e.t > t) break
       if (depthOverride === null && e.depth !== current.depth) {
-        const k = spring(t - e.t)
+        // A timed camera move must reach its endpoint without the tile spring's overshoot.
+        const age = t - e.t
+        const u = e.zoomDuration && clamp(age / e.zoomDuration)
+        const k = u === undefined ? spring(age) : u * u * (3 - 2 * u)
         for (let i = 0; i < progress.length; i++) {
           progress[i] += (Number(i < e.depth) - Number(i < current.depth)) * k
         }

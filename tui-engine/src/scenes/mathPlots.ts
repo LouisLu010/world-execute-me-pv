@@ -265,11 +265,13 @@ export function mandelbrot(p: Plot) {
 }
 
 export function ropeClock(p: Plot, merge: number) {
-  const { ctx, ink, w, h, t } = p
+  const { ctx, ink, w, h, t, energy } = p
   grid(p)
   const radius = Math.min(w, h) * 0.395
   const m = (Math.min(t, 55.1) - 51.7) * 12
-  const joined = -Math.PI / 2 - (t - 55.1) * 1.4
+  const age = t - 55.1
+  const joined = -Math.PI / 2 - age * 1.4 + merge * 0.018 * sin(age * 8)
+  const reach = 0.91 + merge * 0.025 * sin(age * 4.2)
   ctx.save()
   ctx.translate(w / 2, h / 2)
   for (let i = 1; i <= 5; i++) {
@@ -277,6 +279,21 @@ export function ropeClock(p: Plot, merge: number) {
     ctx.beginPath()
     ctx.arc(0, 0, radius * i / 5, 0, tau)
     ctx.stroke()
+  }
+  if (merge > 0) {
+    ctx.save()
+    ctx.shadowColor = ink.mint
+    ctx.shadowBlur = 6 + 9 * energy
+    ctx.lineWidth = 1.5 + 2 * energy
+    ctx.strokeStyle = ink.mint
+    for (let i = 0; i < 3; i++) {
+      const phase = (age * 0.55 + i / 3) % 1
+      ctx.globalAlpha = merge * (0.29 + 0.65 * energy) * sin(Math.PI * phase)
+      ctx.beginPath()
+      ctx.arc(0, 0, radius * phase, 0, tau)
+      ctx.stroke()
+    }
+    ctx.restore()
   }
   for (let i = 0; i < 120; i++) {
     const a = i * tau / 120
@@ -294,7 +311,7 @@ export function ropeClock(p: Plot, merge: number) {
     const theta = -m * 10000 ** (-2 * i / 128) + (i % 2 ? Math.PI : 0)
     const delta = Math.atan2(sin(theta + Math.PI / 2), cos(theta + Math.PI / 2))
     const a = t < 55.1 ? theta : joined + (1 - merge) * delta
-    const r = radius * (0.91 - i * 0.047 * (1 - merge))
+    const r = radius * (reach - i * 0.047 * (1 - merge))
     const color = i % 2 ? ink.purple : ink.mint
     ctx.save()
     ctx.strokeStyle = color
@@ -328,7 +345,7 @@ export function ropeClock(p: Plot, merge: number) {
     ctx.globalAlpha *= merge
     ctx.beginPath()
     ctx.moveTo(0, 0)
-    ctx.lineTo(radius * 0.91 * cos(joined), radius * 0.91 * sin(joined))
+    ctx.lineTo(radius * reach * cos(joined), radius * reach * sin(joined))
     ctx.stroke()
   }
   ctx.fillStyle = ink.frost

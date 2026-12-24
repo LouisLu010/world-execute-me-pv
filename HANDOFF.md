@@ -246,7 +246,7 @@ export declare class TilingWM {
   close(t: number, id: string): this
   focus(t: number, id: string): this
   zoom(t: number, id: string | null): this
-  zoomOut(t: number, show: boolean | number): this
+  zoomOut(t: number, show: boolean | number, duration?: number): this
   at(t: number, depthOverride?: number | null, width?: number): {
     windows: WindowPose[]
     layers: (typeof LEVELS[number] & { level: number; bounds: Rect; opacity: number })[]
@@ -258,7 +258,7 @@ export declare class TilingWM {
 ```
 
 - `split` 在右侧（`x`）或下方（`y`）新增叶子，`splitRoot` 则保留整个旧树为第一个子树。比例给原窗口或第一子树，默认 0.5，须在开区间 (0,1)。`resizeRoot` 只改变根分割比例。关闭后至少保留一个平铺窗，退出动画期间旧窗可能仍在 `windows` 中，检查 `active` 和 `opacity`。
-- `zoom(t, id)` 将平铺窗放大，传 `null` 还原。`zoomOut(t, depth)` 按弹簧逐层露出容器。深度 0 为桌面，1 加 `DOCKER`，2 再加 `HYPERVISOR`，3 再加 `HOST`。布尔值等价于 0/1。`at(t, null, width)` 按编排取值，默认宽 1920。传数字深度会固定层数，绕过该段容器弹簧。
+- `zoom(t, id)` 将平铺窗放大，传 `null` 还原。`zoomOut(t, depth)` 默认按弹簧逐层露出容器。可用第三个参数指定正数秒长，按平滑起止的三次曲线退镜。深度 0 为桌面，1 加 `DOCKER`，2 再加 `HYPERVISOR`，3 再加 `HOST`。布尔值等价于 0/1。`at(t, null, width)` 按编排取值，默认宽 1920。传数字深度会固定层数，绕过该段容器动画。
 - `wm.float` 是有焦点的 WM 浮窗，需在场景画法中处理对应 ID。独立飞窗用 [floating.ts](tui-engine/src/engine/floating.ts) 的 `FloatingLayer`，不会改变 BSP。第一幕 `tiles` 和 `bootLayout` 只认识已有编排，新增 ID 需同时提供绘制函数。
 
 ```ts
@@ -381,6 +381,7 @@ export type AvatarOptions = {
   panY?: number
   tiltDeg?: number
   overlayBlueprint?: number
+  showAnnotations?: boolean
   tintColor?: string
   glitch?: number
   scanProgress?: number
@@ -409,7 +410,7 @@ declare const pv: {
 
 `Stage` 已创建并加载跟随当前主题的实例。场景中复用 `scene.avatar`，不要逐帧加载。可传 `options.theme` 指定本帧的配色，省略时沿用实例的主题回调。独立实例默认主题回调返回 `'sandbox'`，初始化用 `await avatarRenderer.load(new URL('gpt.png', document.baseURI).href)`。`ready` 表示该实例的图谱已备好，全局 `__ready` 由 `src/main.ts` 统一控制。
 
-`rect` 决定取景和缩放中心，`viewport` 决定裁剪边界，默认等于 `rect`。第二幕末尾用较小的取景框与完整窗格的裁剪边界，给 1.15 倍全身镜头的龙角和裙摆留出空间。
+`rect` 决定取景和缩放中心，`viewport` 决定裁剪边界，默认等于 `rect`。第二幕末尾用较小的取景框与完整窗格的裁剪边界，给 1.28 倍全身镜头的龙角和裙摆留出空间。全身蓝图默认显示标注，传 `showAnnotations: false` 可隐藏引线和文字。
 
 ```ts
 // 在已有窗格绘制函数内，ctx、rect、t、energy 和 avatar 由调用方提供
@@ -620,10 +621,11 @@ pv.renderFrame(1806)
 | --- | --- |
 | 29.6–30.05 | 中央推门从第一幕收拢后的提示符展开。29.7 秒切换 HUD，主窗投影超立方体。 |
 | 33.4 / 37.0 / 40.6 | 每次用 21 帧斜扫切到圆环面、示波器、曼德勃罗。35–36.7 秒为眼部特写，43 秒锁帧。 |
-| 44.5–51.7 | 依据音轨低频峰值切换 AC 全连接与 DC 下三角掩码。47.7 秒起 TEMP 1.45，蓝图随桌面偏航。 |
-| 51.7 / 55.1 | 恢复 TEMP 0.70，回溯 Git 和 RoPE 表盘，随后合并两个分支。 |
-| 59.6 / 62.5 / 66.9 / 69.3 | 六路采样、两行路由提示、确认框、自动输入 Y 并闪白。 |
-| 70.6–74.1 | `zoomOut(70.6, 1)`，全身镜头拉远。DOCKER 左下角分两行显示邻居状态。 |
+| 44.5–51.7 | 依据音轨低频峰值切换 AC 全连接与 DC 下三角掩码。47.7 秒起 TEMP 1.45，隐藏标注的蓝图随桌面偏航。 |
+| 51.7 / 55.1 | 恢复 TEMP 0.70，扫描条依次点亮八个 Git 节点。合并后提交光点沿 us 分支流动，RoPE 表盘随低频能量扩散相位环。 |
+| 59.6–66.8 | 六路采样保留各自得分，奖励曲线按 0–1 纵轴从 0.30 升至 0.93。62.3–63.9 秒在 STORY 标题下显示独立路由提示。 |
+| 66.9 / 69.3 / 70.25–70.55 | 弹出确认框、自动输入 Y、执行完成时桌面短暂闪白。 |
+| 70.6–74.1 | `zoomOut(70.6, 1, 1)` 用一秒退入 DOCKER。全身镜头从 1.28 拉远至 0.96，横线自上而下扫过。左下角分两行显示邻居状态。 |
 
 第三至第五幕起点为 74.2、103.5、147.6 秒，尚未编排的桌面使用待机光标。
 
