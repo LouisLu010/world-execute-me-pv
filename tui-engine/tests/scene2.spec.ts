@@ -33,7 +33,7 @@ test('opening, three 21-frame sweeps and authored cuts use absolute frames acros
   expect(sample(3550).clock.lyric).toBeNull()
   expect(sample(4445)).toMatchObject({ telemetry: { ctx: '68k/128k' }, clock: { lyric: { index: 16 } } })
   expect(sample(4446).math).toBeUndefined()
-  expect(sample(4452)).toMatchObject({ stage: '03 / POLYMORPH', depth: 0, ops: false })
+  expect(sample(4452)).toMatchObject({ stage: '03 / POLYMORPH', depth: 1, ops: true })
   const indices = new Set<number>()
   let previous = 24
   for (let i = 1782; i < 4446; i++) {
@@ -220,7 +220,11 @@ test('rendered character calls, router rows, frozen fractal, audio response and 
     }
     return { shots, labels, annotations, duringScene, silent, loud, lock, hold, samples, theme: pv.theme }
   })
-  expect(result.shots).toEqual([[35, 'braille', 'eyes'], [47.7, 'blueprint', 'full'], [70.6, 'braille', 'full']])
+  expect(result.shots).toEqual([
+    [35, 'braille', 'eyes'], [47.7, 'blueprint', 'full'], [70.6, 'braille', 'full'],
+    // Frame 4446 is in the lyric gap. Scene 3 holds the final camera through the handoff.
+    [74.1 - 1 / 60, 'braille', 'full'],
+  ])
   expect(result.duringScene).toBe(0)
   expect(result.annotations).toEqual(['HORN_ARRAY', 'WING_SPAN', 'OPENAI_SIGIL', 'TAIL_MESH'])
   expect(result.labels.map(([n, s]) => [n, s])).toEqual([3738, 3750, 3833].flatMap(n => router.map(s => [n, s])))

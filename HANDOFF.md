@@ -83,6 +83,9 @@ world-execute-me-pv/
     │   └── scenes/
     │       ├── Scene1_SandboxInit.ts  第一幕窗格、镜头、日志和待机提示符
     │       ├── Scene2_MathRomance.ts  第二幕拍点、转场、窗格和角色特写
+    │       ├── Scene3_PolymorphAndEscalate.ts  第三幕时间轴、类型转换、形式化断言与扫描
+    │       ├── polymorphFields.ts  三维字符场、天空延时、等离子体与 Token 螺旋
+    │       ├── escalation.ts       内存编辑器、crontab 与权限拓扑
     │       ├── mathPlots.ts       超立方体、圆环面、正弦切线、分形与 RoPE 表盘
     │       └── terrain.ts         透视地形、ASCII 顶点与条纹日轮
     └── tests/
@@ -91,6 +94,7 @@ world-execute-me-pv/
         ├── monitor.spec.ts        分词还原、英文间奏、五组件与固定 HUD 的隔离
         ├── scene1.spec.ts         第一幕帧边界、32 柱、真实音轨与导出一致性
         ├── scene2.spec.ts         第二幕切点、三次出场、HUD 隔离及双分辨率回放
+        ├── scene3.spec.ts         第三幕交接、三维物体、状态覆写与双分辨率回放
         ├── stage.spec.ts          五幕切点、遥测、外框底栏和角色微调
         ├── transitions.spec.ts    转场边界、HUD 隔离、主题与后期逐帧回放
         └── wm.spec.ts             BSP、弹簧连续性、根节点调整及容器留白
@@ -110,7 +114,7 @@ world-execute-me-pv/
 
 1. [main.ts](tui-engine/src/main.ts) 初始化字体、角色和调试控件，应用 URL 参数，尝试加载音轨，挂载 `window.pv` 并设 `window.__ready = true`。角色解码失败时 `__ready` 保持 `false`，原因写入 `window.__initError?: string`。音轨缺失可以回退，正式导出还要验证 `pv.fftAt(t)`。
 2. [renderer.ts](tui-engine/src/engine/renderer.ts) 的 `Renderer.render` 在逻辑坐标中调用 `Stage.draw`，先画桌面，后调用返回的 `Overlay.draw`。合成顺序见第 1 节。
-3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 按幕选择 `bootLayout` 或 `mathLayout`，合并 OPS 宽度、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。第一幕调用 `drawSandboxInit`。后续幕优先处理回调的 `transition`，第二幕默认调用 `MathRomance.draw`，未编排处调用 `drawStandby`，最后叠加自由浮窗。
+3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 按幕选择 `bootLayout`、`mathLayout` 或 `polyLayout`，合并 OPS 宽度、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。第一幕调用 `drawSandboxInit`。后续幕优先处理回调的 `transition`，第二、三幕分别调用 `MathRomance.draw` 和 `Polymorph.draw`，未编排处调用 `drawStandby`，最后叠加自由浮窗。
 4. [lyrics.ts](tui-engine/src/engine/lyrics.ts) 按 `time <= t < end` 检索，空档返回 `null`。`sceneAt(t)` 给出 `{ t, scene, start, localTime, lyric }`，幕内时间为 `t - start`。歌词的 `index` 从 0 起，`scene` 从 1 起。部分 JSON 条目有 `subBeats`，当前 `lyricAt` 的公开返回类型只声明 `time/end/scene/text/index`，需要细分拍点时按 `index` 查原表。
 
 以下 TypeScript 摘录按文件分组，`// window.pv` 表示浏览器对象的成员签名。`src/main.ts` 没有把这些 setter 作为 ES 模块函数导出。长返回类型用等价的类型组合、`ReturnType` 或类型索引表示。`Context` 来自 `src/engine/grid.ts`，即 `CanvasRenderingContext2D`。`Rect` 来自 `src/engine/wm.ts`，`Palette` 来自 `src/engine/theme.ts`。
@@ -613,7 +617,7 @@ pv.renderFrame(1806)
 | 29.0 | 1740 | 保持最后一个正面镜头，四窗向中心收拢 |
 | 29.6 / 29.7 | 1776 / 1782 | 第 1776 帧已进入待机，歌词空档 0.1 秒，之后进入第 2 幕时钟 |
 
-### 第二幕待验收
+### 第二幕第二版（已验收冻结，`81f7470`）
 
 正式编排见 [Scene2_MathRomance.ts](tui-engine/src/scenes/Scene2_MathRomance.ts)。歌词索引 5–16，时间范围 `[29.7, 74.1)`。固定 HUD 显示 `02 / INFERENCE`，CTX 从 24k 走到 68k，音频频带驱动切线振幅和遥测。所有时刻均按绝对秒数采样。
 
@@ -627,7 +631,18 @@ pv.renderFrame(1806)
 | 66.9 / 69.3 / 70.25–70.55 | 弹出确认框、自动输入 Y、执行完成时桌面短暂闪白。 |
 | 70.6–74.1 | `zoomOut(70.6, 1, 1)` 用一秒退入 DOCKER。全身镜头从 1.28 拉远至 0.96，横线自上而下扫过。左下角分两行显示邻居状态。 |
 
-第三至第五幕起点为 74.2、103.5、147.6 秒，尚未编排的桌面使用待机光标。
+### 第三幕待验收
+
+正式编排见 [Scene3_PolymorphAndEscalate.ts](tui-engine/src/scenes/Scene3_PolymorphAndEscalate.ts)。通过 `pv.layoutAt(t).poly` 检查切点、转场、镜头、后期增量和分类概率。歌词索引 17–24，范围 `[74.2, 103.4)`。第四、五幕起点为 103.5 和 147.6 秒。
+
+| 秒 | 画面与复查点 |
+| --- | --- |
+| 74.1–74.8 | 六帧歌词空档保留容器画面。74.2 秒起用 36 帧平滑推入，垂直扫描展开三窗与日志。 |
+| 77.8 / 78.3 / 81.4 / 83.0 | 30 帧 Potato 误判。纠正为番茄和切换虎斑猫各用 21 帧字符扫描。猫在 83 秒眨眼。 |
+| 85.0 / 86.5 | 切换 holy 和 ROOT，DRM 仍为 LOCKED。27 帧扫描显出全身蓝图与盲文。追加 EPERM 诊断。 |
+| 88.9 / 90.2 | 切回 sandbox。十六进制与 ASCII 列同时从 0x46 切到 0x4D。 |
+| 92.1–95.8 | 天空与任务表共用时钟，清晨 06:00 到次日 03:14。 |
+| 95.9 / 97.5 / 99.5 | 权限拓扑和 JSON 同步提权。TEMP 升至 2.60，30 帧内窗口淡入全屏等离子体和采样螺旋。 |
 
 ### 本轮变更与下一步
 
@@ -635,7 +650,7 @@ pv.renderFrame(1806)
 - `src/engine/instruments.ts` 单独显示以 `[` 开头的条目。去掉方括号和破折号后的备注，居中显示英文状态，跳过高亮、ID 与溢出字节。复查 14.8、133.6、192.6、207.6 秒。原始歌词与 `tokensAt` 的逐句还原能力不变。
 - `01  inference.metrics` 日志底部多留 6 逻辑像素，滚动文字在触边前淡出。两种窗格宽度都保留间距。分片窗沿用原有滚动方式。
 
-**路线图**　Scene 2 验收 → Scene 3 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
+**路线图**　Scene 3 验收 → Scene 4 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
 
 <a id="run"></a>
 
@@ -708,6 +723,20 @@ ffmpeg -n -framerate 60 -start_number 1782 -i frames/scene2/%06d.png \
   -vf scale=out_color_matrix=bt709:flags=accurate_rnd -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
   -c:v libx264 -crf 14 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k \
   -movflags +faststart frames/scene2.mp4
+```
+
+### 导出第三幕 1080p60 带声预览
+
+在 `tui-engine/` 使用空输出目录。第 4452–6203 帧共 1752 帧，时长 29.2 秒。本地运行 `npm run dev` 后可[从交接处预览](http://127.0.0.1:5173/?t=74.1&hud=0)。
+
+```bash
+npm run build
+npm run frames -- --start 4452 --count 1752 --scale 1 --out frames/scene3
+ffmpeg -n -framerate 60 -start_number 4452 -i frames/scene3/%06d.png \
+  -ss 74.2 -i public/bgm.mp3 -map 0:v:0 -map 1:a:0 -t 29.2 \
+  -vf scale=out_color_matrix=bt709:flags=accurate_rnd -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -c:v libx264 -crf 14 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k \
+  -movflags +faststart frames/scene3.mp4
 ```
 
 ### 导出带声片段

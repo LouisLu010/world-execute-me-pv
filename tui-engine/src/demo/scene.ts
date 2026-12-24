@@ -2,6 +2,7 @@ import { type Context, Grid, mono, text } from '../engine/grid'
 import { HEIGHT, WIDTH } from '../engine/math'
 import { bootFeed, bootLayout, bootTelemetry, drawSandboxInit, drawStandby } from '../scenes/Scene1_SandboxInit'
 import { mathCueAt, mathFeed, mathInk, mathLayout, MathRomance, MATH_END } from '../scenes/Scene2_MathRomance'
+import { polyCueAt, polyFeed, polyLayout, Polymorph, POLY_END, POLY_START } from '../scenes/Scene3_PolymorphAndEscalate'
 import { BOOT_END } from '../data/scene1'
 import { BPM, bandsAt } from './timeline'
 import { LYRIC_Y, type ShellId } from '../engine/wm'
@@ -44,6 +45,7 @@ export class Stage {
   depth: number | null = null
   readonly floating = new FloatingLayer()
   readonly romance = new MathRomance()
+  readonly polymorph = new Polymorph()
   readonly transitions = new TransitionEngine()
   readonly avatarRenderer = new AvatarRenderer(() => this.theme)
   avatar: AvatarPreview | null = null
@@ -58,26 +60,32 @@ export class Stage {
     // Only the incoming desktop pre-rolls in the 100 ms lyric gap.
     const math = !this.monitor && !avatar && (clock.scene === 2 || boot && t > BOOT_END) && t < MATH_END
       ? mathCueAt(t) : undefined
-    const theme = visual?.theme ?? math?.theme ?? this.theme
-    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : math ? mathFeed : undefined)
+    // Bridge the six silent frames after Scene 2 without inserting the standby desktop.
+    const hold = !this.monitor && !avatar && t >= MATH_END && t < POLY_START
+    const poly = !this.monitor && !avatar && clock.scene === 3 && t < POLY_END ? polyCueAt(t) : undefined
+    const tail = hold || poly?.from === 'docker' ? mathCueAt(MATH_END - 1 / 60) : undefined
+    const theme = visual?.theme ?? poly?.theme ?? math?.theme ?? this.theme
+    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : math || hold ? mathFeed : poly ? polyFeed : undefined)
     const ops = this.opsVisible ?? (feed ? feed.ops.length > 0 : this.monitor)
     const width = WIDTH - (ops ? OPS_W : 0)
     const depth = this.depth ?? cue?.depth ?? null
-    const layout = math ? { ...mathLayout(t, depth, width), boot: null } : bootLayout(t, depth, width)
-    const base = boot ? bootTelemetry(t) : math?.telemetry ?? defaults
+    const layout = poly ? { ...polyLayout(t, depth, width), boot: null }
+      : math || hold ? { ...mathLayout(t, depth, width), boot: null } : bootLayout(t, depth, width)
+    const base = boot ? bootTelemetry(t) : poly?.telemetry ?? math?.telemetry ?? tail?.telemetry ?? defaults
     const telemetry = patchTelemetry(patchTelemetry(base, this.telemetry), cue?.telemetry ?? {})
     if (this.monitor) {
       telemetry.drm ??= 'LOCKED'
       telemetry.kvHit ??= '98.4%'
     }
     const layers = layout.layers.map(layer => ({
-      ...layer, process: cue?.footers?.[layer.id] ?? this.footers[layer.id] ?? (layer.id === 'DOCKER' ? math?.footers?.DOCKER : undefined) ?? '',
+      ...layer, process: cue?.footers?.[layer.id] ?? this.footers[layer.id] ?? (layer.id === 'DOCKER' ? (math ?? tail)?.footers?.DOCKER : undefined) ?? '',
     }))
     return {
       ...layout, layers, clock, floating: this.floating.at(t), lyricY: LYRIC_Y,
       telemetry, width, ops, feed, stage: cue?.stage ?? (this.label || stageName(clock.scene)),
       overflow: cue?.tokenOverflow ?? this.tokenOverflow ?? theme === 'panic',
-      theme, math, fxDelta: visual?.fxDelta ?? math?.fxDelta, transition: avatar ? undefined : visual?.transition,
+      theme, math, poly, tail, depthOverride: depth, fxDelta: visual?.fxDelta ?? poly?.fxDelta ?? math?.fxDelta,
+      transition: avatar ? undefined : visual?.transition,
       avatar: avatar && visual?.theme ? { ...avatar, theme } : avatar,
     }
   }
@@ -123,7 +131,7 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
   ctx.clip()
   for (const shell of layout.layers) {
     const { x, y, w, h } = shell.bounds
-    const prison = layout.math?.segment === 'trapped' && shell.id === 'DOCKER'
+    const prison = (layout.math ?? layout.tail)?.segment === 'trapped' && shell.id === 'DOCKER'
     const accent = prison ? '#e94a60' : shell.level === 1 ? ink.cyan : shell.level === 2 ? ink.purple : ink.cream
     ctx.save()
     ctx.globalAlpha = shell.opacity
@@ -148,9 +156,15 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
   else if (layout.transition) {
     const { canvasA, canvasB, ...options } = layout.transition
     stage.transitions.compose(ctx, overlay.desktop, canvasA, canvasB, { ...options, ink: options.ink ?? ink })
-  } else if (layout.math) {
-    stage.romance.draw(ctx, { width, windows: layout.windows, math: layout.math },
-      { t, ink, theme: layout.theme, bands, energy, avatar: stage.avatarRenderer }, stage.transitions)
+  } else if (layout.poly || layout.math || layout.tail) {
+    const shot = { t, ink, theme: layout.theme, bands, energy, avatar: stage.avatarRenderer }
+    const previous = (g: Context, windows: typeof layout.windows) => {
+      stage.romance.draw(g, { width, windows, math: (layout.math ?? layout.tail)! },
+        layout.tail ? { ...shot, t: MATH_END - 1 / 60 } : shot, stage.transitions)
+    }
+    if (layout.poly) stage.polymorph.draw(ctx, { width, windows: layout.windows, poly: layout.poly },
+      shot, stage.transitions, layout.depthOverride, previous)
+    else previous(ctx, layout.windows)
   } else drawStandby(ctx, width, t, ink)
   for (const p of layout.floating) {
     const { x, y, w, h } = p
