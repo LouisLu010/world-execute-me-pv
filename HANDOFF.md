@@ -77,15 +77,15 @@ world-execute-me-pv/
     │   │   ├── math.ts            尺寸、帧率、时码、PRNG、解析弹簧
     │   │   ├── renderer.ts        分辨率、后期、透视投影、Overlay 合成
     │   │   ├── telemetry.ts       字段校验、局部覆盖与顶栏排版
-    │   │   ├── TransitionEngine.ts  五种桌面转场与逐字符块熄灯
+    │   │   ├── TransitionEngine.ts  五种桌面转场与 drawMunmapFade 内存页熄灯
     │   │   ├── theme.ts           五套 Palette 与渐变色阶
     │   │   └── wm.ts              BSP 树、事件轨道、焦点、缩放与容器层
     │   └── scenes/
     │       ├── Scene1_SandboxInit.ts  第一幕窗格、镜头、日志和待机提示符
-    │       ├── Scene2_MathRomance.ts  第二幕拍点、转场、窗格和角色特写
-    │       ├── Scene3_PolymorphAndEscalate.ts  第三幕时间轴、类型转换、形式化断言与扫描
+    │       ├── Scene2_MathRomance.ts  第二幕拍点、三次角色特写、并行采样与 DOCKER 退镜
+    │       ├── Scene3_PolymorphAndEscalate.ts  第三幕时间轴、类型转换、purr 声波、形式化断言与覆写拍点
     │       ├── polymorphFields.ts  三维字符场、天空延时、等离子体与 Token 螺旋
-    │       ├── escalation.ts       内存编辑器、crontab 与权限拓扑
+    │       ├── escalation.ts       内存编辑器、crontab 与权限拓扑绘制，正式拍点由第三幕入口调度
     │       ├── mathPlots.ts       超立方体、圆环面、正弦切线、分形与 RoPE 表盘
     │       └── terrain.ts         透视地形、ASCII 顶点与条纹日轮
     └── tests/
@@ -93,10 +93,10 @@ world-execute-me-pv/
         ├── browser.spec.ts        播放器、拖放 MP3、FX、跨时间像素一致性
         ├── monitor.spec.ts        分词还原、英文间奏、五组件与固定 HUD 的隔离
         ├── scene1.spec.ts         第一幕帧边界、32 柱、真实音轨与导出一致性
-        ├── scene2.spec.ts         第二幕切点、三次出场、HUD 隔离及双分辨率回放
-        ├── scene3.spec.ts         第三幕交接、三维物体、状态覆写与双分辨率回放
+        ├── scene2.spec.ts         第二幕切点、三次出场、DOCKER 退镜、HUD 隔离及双分辨率回放
+        ├── scene3.spec.ts         第三幕交接、猫声波、F 锁定与 S 预警、两次 M 覆写及双分辨率回放
         ├── stage.spec.ts          五幕切点、遥测、外框底栏和角色微调
-        ├── transitions.spec.ts    转场边界、HUD 隔离、主题与后期逐帧回放
+        ├── transitions.spec.ts    五种转场、内存页熄灯、HUD 隔离、主题与后期逐帧回放
         └── wm.spec.ts             BSP、弹簧连续性、根节点调整及容器留白
 ```
 
@@ -593,6 +593,10 @@ pv.renderFrame(1806)
 
 ## 4. 当前开发进度与已知待修项
 
+**最新代码提交**　[`3338d87810014a72d632ba97e315d31ef09e751a`](https://github.com/LouisLu010/world-execute-me-pv/commit/3338d87810014a72d632ba97e315d31ef09e751a) 已修正 Scene 3 两处抢拍并增强虎斑猫声波。`npm run build` 和 `npm test` 均通过（63 项），含 1080p、4K 乱序与反向 RGBA 校验。紧随其后的存档提交仅更新本文。换账号后从 [分支最新提交](https://github.com/LouisLu010/world-execute-me-pv/commits/feat/deterministic-tui-engine) 继续。
+
+**下一步开发 Scene 4**（`04 / DETACHED`，103.5s–147.5s）。歌词索引 25–32，60 fps 零基帧区间 `[6210, 8850)`。在 `src/demo/scene.ts` 的 `Stage.layoutAt` 和桌面绘制分支接线，沿用外层 HUD 与按绝对时间求值的主题、后期调度。保留 Scene 1、Scene 2 冻结基线和已验收的转场。
+
 ### 已验收基线
 
 | 模块 | 当前状态 |
@@ -602,6 +606,8 @@ pv.renderFrame(1806)
 | AvatarRenderer（含 Prompt 2.5） | 五视角、四模式、特写渐隐、呼吸、红色故障脉冲、结纹标注、`quality` 及预览切换已验收。输入仍为单张静态三视图。 |
 | Prompt 2.8 | 阶段、迷你波形、TEMP、CTX、DRM、KV_HIT、OPS、Tokenizer Stream 和五个微组件已验收。 |
 | Scene 1 第二版（已冻结） | `[0.0, 29.6)`，共 1776 帧。默认 `01 / BOOT`、`SANDBOX`、`TEMP 0.70`、`CTX 4k/128k → 18k/128k`、`DRM LOCKED`、`KV_HIT 94.2%`。OPS 依次为 MMAP、LOAD_SHARD、DRM_VERIFY、SECCOMP、ALLOC_KV、FLASH_ATTN。 |
+| TransitionEngine（`0a49bb3`） | `src/engine/TransitionEngine.ts` 完成 `paneWipe`、`ttySweep`、`ttySwitch`、`sliceTear`、`crtCollapse` 和 `drawMunmapFade`。桌面合成、HUD 隔离和逐帧主题及后期由 `tests/transitions.spec.ts` 覆盖。 |
+| Scene 2 第二版（已冻结，`81f7470`） | `src/scenes/Scene2_MathRomance.ts` 调度 `src/scenes/mathPlots.ts` 和 `src/data/scene2.ts`，回归见 `tests/scene2.spec.ts`。 |
 
 **第一幕验收点**见 [scene1.ts](tui-engine/src/data/scene1.ts) 和 [Scene1_SandboxInit.ts](tui-engine/src/scenes/Scene1_SandboxInit.ts)。
 
@@ -631,26 +637,27 @@ pv.renderFrame(1806)
 | 66.9 / 69.3 / 70.25–70.55 | 弹出确认框、自动输入 Y、执行完成时桌面短暂闪白。 |
 | 70.6–74.1 | `zoomOut(70.6, 1, 1)` 用一秒退入 DOCKER。全身镜头从 1.28 拉远至 0.96，横线自上而下扫过。左下角分两行显示邻居状态。 |
 
-### 第三幕待验收
+### 第三幕（主体已验收，已修正覆写拍点与猫声波）
 
-正式编排见 [Scene3_PolymorphAndEscalate.ts](tui-engine/src/scenes/Scene3_PolymorphAndEscalate.ts)。通过 `pv.layoutAt(t).poly` 检查切点、转场、镜头、后期增量和分类概率。歌词索引 17–24，范围 `[74.2, 103.4)`。第四、五幕起点为 103.5 和 147.6 秒。
+`fbf342e` 完成 [Scene3_PolymorphAndEscalate.ts](tui-engine/src/scenes/Scene3_PolymorphAndEscalate.ts)、同目录的 `polymorphFields.ts` 和 `escalation.ts`，回归见 `tests/scene3.spec.ts`。歌词索引 17–24，范围 `[74.2, 103.4)`。正式时间以 `pv.layoutAt(t).poly` 的 `lockF`、`warning`、`master` 和 `fxDelta` 为准，绘制函数使用幕内换算后的局部时间。
 
 | 秒 | 画面与复查点 |
 | --- | --- |
 | 74.1–74.8 | 六帧歌词空档保留容器画面。74.2 秒起用 36 帧平滑推入，垂直扫描展开三窗与日志。 |
-| 77.8 / 78.3 / 81.4 / 83.0 | 30 帧 Potato 误判。纠正为番茄和切换虎斑猫各用 21 帧字符扫描。猫在 83 秒眨眼。 |
+| 77.8 / 78.3 / 81.4 / 83.0 | 30 帧 Potato 误判。纠正为番茄和切换虎斑猫各用 21 帧字符扫描。81.4–84.9 秒中央窗底部流动 `purr~~~` 声波，猫在 83 秒眨眼。 |
 | 85.0 / 86.5 | 切换 holy 和 ROOT，DRM 仍为 LOCKED。27 帧扫描显出全身蓝图与盲文。追加 EPERM 诊断。 |
-| 88.9 / 90.2 | 切回 sandbox。十六进制与 ASCII 列同时从 0x46 切到 0x4D。 |
+| 88.9 / 90.2 / 91.05 | 切回 sandbox。第 5412 帧锁定 `0x46 ('F')`，保持 51 帧。第 5463 帧两列同步写入 `0x4D ('M')`，触发色散、震动和扩散波纹。 |
 | 92.1–95.8 | 天空与任务表共用时钟，清晨 06:00 到次日 03:14。 |
-| 95.9 / 97.5 / 99.5 | 权限拓扑和 JSON 同步提权。TEMP 升至 2.60，30 帧内窗口淡入全屏等离子体和采样螺旋。 |
+| 95.9 / 97.7 / 98.5 | 进入权限拓扑。第 5862 帧 `[S]lave` 与 `assistant` 抖动并出现红色电弧预警。第 5910 帧翻红为 `# [M]aster` 与 `master`。 |
+| 99.5 | TEMP 升至 2.60，30 帧内窗口淡入全屏等离子体和采样螺旋。 |
 
-### 本轮变更与下一步
+### 第一幕第二版补充记录
 
 - `entityShotAt(t: number, width: number)` 按绝对秒数和镜头可见宽度返回 `{ badge: string; label: string; camera: AvatarPreview; flash?: number }`。`flash` 为闪线归一化位置。BSP 叶子仍为 `portrait`，标题仍为 `04  entity.me`。底部 `agent.trace` 每 1.9 秒推进一行，共八条，末条于 28.1 秒出现。
 - `src/engine/instruments.ts` 单独显示以 `[` 开头的条目。去掉方括号和破折号后的备注，居中显示英文状态，跳过高亮、ID 与溢出字节。复查 14.8、133.6、192.6、207.6 秒。原始歌词与 `tokensAt` 的逐句还原能力不变。
 - `01  inference.metrics` 日志底部多留 6 逻辑像素，滚动文字在触边前淡出。两种窗格宽度都保留间距。分片窗沿用原有滚动方式。
 
-**路线图**　Scene 3 验收 → Scene 4 至 Scene 5 正式分镜 → 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
+**路线图**　Scene 4（103.5s–147.5s）→ Scene 5（147.6s 起）→ 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
 
 <a id="run"></a>
 
