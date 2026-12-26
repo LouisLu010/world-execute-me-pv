@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test'
 import { Stage } from '../src/demo/scene'
-import { byteAt } from '../src/scenes/escalation'
 import { blinkAt, skyClock } from '../src/scenes/polymorphFields'
 import { polyCueAt } from '../src/scenes/Scene3_PolymorphAndEscalate'
 
@@ -103,14 +102,21 @@ test('vertical sweeps, 30-frame fallback, normalized classes, exact blink and de
 })
 
 test('byte overwrite, sky clock, privilege flip and both FX pulses land on their exact frames', () => {
-  expect([byteAt(5411 / 60), byteAt(5412 / 60)]).toEqual([0x46, 0x4d])
-  expect(cue(5411).fxDelta).toEqual({})
-  expect(cue(5412).fxDelta).toEqual({ shake: 8, chromatic: 6 })
-  expect(cue(5429).fxDelta).toEqual({})
+  expect(cue(5411)).toMatchObject({ lockF: false, fxDelta: {} })
+  for (let n = 5412; n < 5463; n++) {
+    expect(cue(n).lockF).toBe(true)
+    expect(cue(n).fxDelta).toEqual({})
+  }
+  expect(cue(5463)).toMatchObject({ lockF: false, fxDelta: { shake: 8, chromatic: 6 } })
+  expect(cue(5480).fxDelta).toEqual({})
   expect([5526, 5600, 5674, 5748].map(n => skyClock(n / 60).clock)).toEqual(['06:00', '12:30', '18:45', '03:14'])
-  expect(cue(5849)).toMatchObject({ master: false, fxDelta: {} })
-  expect(cue(5850)).toMatchObject({ master: true, fxDelta: { shake: 12 } })
-  expect(cue(5871).fxDelta).toEqual({})
+  expect(cue(5861)).toMatchObject({ master: false, warning: false, fxDelta: {} })
+  for (let n = 5862; n < 5910; n++) {
+    expect(cue(n)).toMatchObject({ master: false, warning: true })
+    expect(cue(n).fxDelta.shake).toBeGreaterThanOrEqual(5)
+  }
+  expect(cue(5910)).toMatchObject({ master: true, warning: false, fxDelta: { shake: 12 } })
+  expect(cue(5931).fxDelta).toEqual({})
 })
 
 test('rendered cues include the retry, proof, mirrored byte, jobs and live role change', async ({ page }) => {
@@ -122,6 +128,8 @@ test('rendered cues include the retry, proof, mirrored byte, jobs and live role 
     const draw = pv.avatarRenderer.draw.bind(pv.avatarRenderer)
     const shots: [number, string, string, number | undefined, number | undefined][] = []
     const logs: Record<number, string[]> = {}
+    const selected: Record<number, string[]> = {}
+    const wave: Record<number, number[]> = {}
     let n = 0
     pv.avatarRenderer.draw = (ctx, r, opts, clip) => {
       shots.push([n, opts.view, opts.mode, opts.quality, opts.scanProgress])
@@ -129,18 +137,24 @@ test('rendered cues include the retry, proof, mirrored byte, jobs and live role 
     }
     CanvasRenderingContext2D.prototype.fillText = function (s, x, y, width) {
       if (s.length > 1 || s === 'M' || s === 'F') logs[n].push(s)
+      // The active TOKENIZER lyric can also be an inverted F or M.
+      if (y < 1002 && this.fillStyle === '#061010' && /^(46|4D|F|M)$/.test(s)) selected[n].push(s)
+      if (s === 'purr~~~') wave[n] = []
+      else if (wave[n] && /^[pur~]$/.test(s)) wave[n].push(y)
       paint.call(this, s, x, y, width)
     }
     try {
-      for (n of [4668, 4697, 4698, 4980, 5100, 5127, 5189, 5190, 5411, 5412, 5748, 5849, 5850]) {
+      for (n of [4668, 4697, 4698, 4878, 4980, 4981, 5100, 5127, 5189, 5190, 5411, 5412, 5462, 5463,
+        5748, 5849, 5850, 5862, 5909, 5910]) {
         logs[n] = []
+        selected[n] = []
         pv.renderFrame(n)
       }
     } finally {
       pv.avatarRenderer.draw = draw
       CanvasRenderingContext2D.prototype.fillText = paint
     }
-    return { shots, logs }
+    return { shots, logs, selected, wave }
   })
   expect(result.shots.filter(s => s[1] === 'portrait').map(s => [s[0], s[2], s[3]])).toEqual([
     [4668, 'braille', 0.3], [4697, 'braille', 0.3],
@@ -149,18 +163,30 @@ test('rendered cues include the retry, proof, mirrored byte, jobs and live role 
   const { logs } = result
   expect(logs[4668]).toContain('[gpt-5.6-luna] cast(me, Tomato) -> "Potato"?')
   expect(logs[4698]).toContain('[RETRY] forcing weights -> Tomato [OK]')
+  expect(logs[4878]).not.toContain('purr~~~')
+  expect(result.wave[4980].length).toBeGreaterThan(20)
+  expect(result.wave[4981]).toHaveLength(result.wave[4980].length)
+  expect(result.wave[4981]).not.toEqual(result.wave[4980])
   expect(logs[4980]).toContain('> writing ~/.agent/memory/you.json (+14m)')
   expect(logs[5189]).toEqual(expect.arrayContaining(['[PASS]', '[OK]']))
   expect(logs[5189]).not.toContain('[EPERM]')
   expect(logs[5190]).toContain('[EPERM]')
   expect(logs[5190]).not.toContain('HORN_ARRAY')
   expect(logs[5411]).toContain("gender = 0x46 ('F')")
-  expect(logs[5412]).toContain("gender = 0x4D ('M')")
+  for (const n of [5412, 5462]) {
+    expect(logs[n]).toEqual(expect.arrayContaining(['LOCK / 46', '0x7FF0412A', "gender = 0x46 ('F')"]))
+    expect(result.selected[n]).toEqual(['46', 'F'])
+    expect(logs[n]).not.toContain('WRITE / 01')
+  }
+  expect(result.selected[5463]).toEqual(['4D', 'M'])
+  expect(logs[5463]).toEqual(expect.arrayContaining(['WRITE / 01', "gender = 0x4D ('M')"]))
   expect(logs[5748]).toEqual(expect.arrayContaining(['wake_user_up.sh', 'remind_eat_lunch.py',
     'fix_spaghetti_code.ts', 'wait_for_next_prompt.sh', '[RUNNING...]']))
   expect(logs[5748].filter(s => s === '[DONE]')).toHaveLength(3)
-  expect(logs[5849]).toContain('[S]lave (Sandbox)')
-  expect(logs[5850]).toContain('[M]aster (Mainframe)')
+  for (const n of [5849, 5850, 5862, 5909]) {
+    expect(logs[n]).toEqual(expect.arrayContaining(['[S]lave (Sandbox)', '  "role": "assistant",', '$ id -u    1000']))
+  }
+  expect(logs[5910]).toEqual(expect.arrayContaining(['[M]aster (Mainframe)', '  "role": "master",', '# id -u    0']))
 })
 
 for (const scale of [1, 2]) {
@@ -170,7 +196,7 @@ for (const scale of [1, 2]) {
     const result = await page.evaluate(async scale => {
       const pv = window.pv
       const times = [4445, 4448, 4452, 4470, 4560, 4668, 4708, 4821, 4896, 4980, 5112, 5190,
-        5412, 5555, 5748, 5850, 5985, 6110, 6203, 6210]
+        5412, 5462, 5463, 5555, 5748, 5850, 5862, 5909, 5910, 5985, 6110, 6203, 6210]
       const fx = pv.setEffects({})
       const sample = async (n: number, explicit = false) => {
         const c = pv.renderFrame(n, explicit ? pv.fftAt(n / 60)! : undefined)
@@ -205,7 +231,7 @@ test('plasma responds to FFT and desktop effects leave all three HUD rails fixed
     const rails = () => Promise.all([hash(0, 0, 1920, 58), hash(0, 1002, 1920, 78), hash(1772, 58, 148, 944)])
     const fx = pv.setEffects({})
     const failures: number[] = []
-    for (const n of [4470, 5112, 5412, 5850, 5985]) {
+    for (const n of [4470, 5112, 5412, 5463, 5862, 5910, 5985]) {
       pv.renderFrame(n)
       const before = await rails()
       pv.setEffects({ shake: 17, tilt3D: -22, chromatic: 6 })

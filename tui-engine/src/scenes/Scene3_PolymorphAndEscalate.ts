@@ -15,6 +15,7 @@ import { bar, ease, objectField, plasma, sky, unit, type Field, type Form } from
 export const POLY_START = 74.2, POLY_END = 103.4
 const TOMATO = 77.8, RETRY = 78.3, CAT = 81.4, GOD = 85, HEX = 88.9
 const TIME = 92.1, ROLE = 95.9, TRANCE = 99.5
+const LOCK_F = 90.2, WRITE_M = 91.05, WARN_S = 97.7, MASTER = 98.5
 const amber = '#f3c56c'
 export const polyFeed = { ops: ['DENOISE_STEP', 'LOGIT_BIAS', 'FORMAL_CHECK', 'MEM_WRITE', 'CRON_EXEC', 'SAMPLE_TOP_P'] as const }
 const arrival = new TilingWM('local-agent').splitRoot(0, 'trace', 'y', 0.8)
@@ -66,12 +67,14 @@ export function polyCueAt(t: number) {
   }
   const theme: ThemeName = segment === 'proof' ? 'holy' : 'sandbox'
   const fxDelta: EffectPatch = {}
-  if (t >= 90.2 && t < 90.48) {
-    const pulse = (1 - unit(t, 90.2, 90.48)) ** 2
+  if (t >= WRITE_M && t < WRITE_M + 0.28) {
+    const pulse = (1 - unit(t, WRITE_M, WRITE_M + 0.28)) ** 2
     fxDelta.shake = 8 * pulse
     fxDelta.chromatic = 6 * pulse
   }
-  if (t >= 97.5 && t < 97.85) fxDelta.shake = 12 * (1 - unit(t, 97.5, 97.85)) ** 2
+  const warning = t >= WARN_S && t < MASTER
+  if (warning) fxDelta.shake = 5 + 3 * unit(t, WARN_S, MASTER)
+  if (t >= MASTER && t < MASTER + 0.35) fxDelta.shake = 12 * (1 - unit(t, MASTER, MASTER + 0.35)) ** 2
   const form: Form = t < TOMATO ? 'Eggplant' : t < CAT ? 'Tomato' : 'TabbyCat'
   const fallback = t >= TOMATO && t < RETRY
   const u = t < TOMATO ? unit(t, POLY_START, 77.7) : t < CAT ? unit(t, RETRY, 81.3) : unit(t, CAT, 84.9)
@@ -87,7 +90,8 @@ export function polyCueAt(t: number) {
   return {
     segment, telemetry, theme, fxDelta, form, fallback, camera, transition, from: cut?.from,
     step: Math.min(20, 1 + Math.floor(20 * u)), scores: classScores(form, u, fallback),
-    scan: unit(t, GOD, 85.45), master: t >= 97.5,
+    scan: unit(t, GOD, 85.45), master: t >= MASTER, warning,
+    lockF: t >= LOCK_F && t < WRITE_M,
   }
 }
 
@@ -291,6 +295,56 @@ function divine({ ctx, w, h, t, ink, avatar, energy, theme, cue }: Pane) {
   }
 }
 
+function memoryPanel(p: Pane) {
+  const { ctx, w, h, ink, t } = p
+  // The stock dump couples its first write and ripple at 90.2. Pause the
+  // read just before that event, then resume both together on the M cue.
+  if (!p.cue.lockF) {
+    hexdump(t < LOCK_F ? p : { ...p, t: LOCK_F + (t - WRITE_M) })
+    return
+  }
+  const read = LOCK_F - 0.001
+  hexdump({ ...p, t: read })
+  // The last seek cell is '=' in 'gender =F'. Move the selection one
+  // column right in both views, keeping the address and bit display in sync.
+  const y = Math.round(82 + 12 * 32 - (read - HEX) * 37)
+  const dx = (w - 410 - 221 - 48) / 24
+  const red = '#ff5364'
+  for (const j of [9, 10]) {
+    const x = 221 + (j + 0.35) * dx + 13, ascii = w - 410 + 23 + j * 15.2
+    const hit = j === 10, bg = hit ? red : '#44151e', fg = hit ? ink.pane : ink.frost
+    bar(ctx, bg, x - 20, y - 15, 41, 31)
+    bar(ctx, bg, ascii - 8, y - 15, 17, 31)
+    text(ctx, hit ? '46' : '3D', x, y, 22, fg, hit, 'center')
+    text(ctx, hit ? 'F' : '=', ascii, y, 21, fg, hit, 'center')
+  }
+  bar(ctx, ink.title, 0, h - 96, 430, 96)
+  text(ctx, 'LOCK / 46', 31, h - 47, 25, red, true)
+  text(ctx, '0x7FF0412A', 241, h - 47, 24, ink.cyan)
+}
+
+function rolePanel(draw: (p: Field) => void) {
+  return (p: Pane) => {
+    // Both original panels flip at local time 97.5. Ease into the warning,
+    // run it at full speed, and rejoin the unmodified clock by the dissolve.
+    const delay = (MASTER - 97.5) * (ease(p.t, ROLE, WARN_S) - ease(p.t, MASTER, TRANCE))
+    draw({ ...p, t: p.t - delay, energy: p.cue.warning ? 1 : p.energy })
+  }
+}
+
+function purrLine({ ctx, ink, w, h, t, energy }: Field) {
+  const label = 'purr~~~', phase = (t - CAT) * 10
+  bar(ctx, ink.pane, 0, h - 55, w, 55)
+  text(ctx, label, 23, h - 28, 23, ink.cream, true)
+  const count = Math.floor((w - 158) / 13)
+  for (let i = 0; i < count; i++) {
+    const x = i - phase % 1
+    const wave = Math.sin(x * 0.48 - phase) * Math.cos(x * 0.13 + phase * 0.29)
+    const glyph = label[(i + Math.floor(phase)) % label.length]
+    text(ctx, glyph, 150 + x * 13, h - 28 + wave * (8 + 8 * energy), 20, ink.mint, true)
+  }
+}
+
 const promptIcon = 'M2 3L14 14 2 25M19 24H36'
 const waveIcon = 'M0 14H6L11 24 17 2 23 26 30 7 34 14H40'
 const meshIcon = 'M2 8L18 1 34 8 18 16ZM2 8V20L18 27 34 20V8M18 16V27'
@@ -301,11 +355,11 @@ const tiles: Record<string, Tile> = {
   trace: ['[REASONING_TRACE]', 'STDOUT', promptIcon, trace],
   proof: ['proof.lean', 'UID 0', promptIcon, formal],
   divine: ['entity.me', 'ROOT', meshIcon, divine],
-  hex: ['hexdump  /  /proc/1/mem', 'RW', promptIcon, hexdump],
+  hex: ['hexdump  /  /proc/1/mem', 'RW', promptIcon, memoryPanel],
   sky: ['sky.ascii', 'TIMELAPSE', waveIcon, sky],
   cron: ['crontab', 'ACTIVE', promptIcon, crontab],
-  prompt: ['system_prompt', 'JSON', promptIcon, prompt],
-  acl: ['access graph', 'PID 01', meshIcon, privilege],
+  prompt: ['system_prompt', 'JSON', promptIcon, rolePanel(prompt)],
+  acl: ['access graph', 'PID 01', meshIcon, rolePanel(privilege)],
 }
 
 function clip(ctx: Context, x: number, y: number, w: number, h: number) {
@@ -344,6 +398,7 @@ export class Polymorph {
       const render = (form: Form) => (g: Context) => {
         bar(g, ink.pane, 0, 0, p.w, p.h)
         objectField({ ...p, ctx: g }, form)
+        if (form === 'TabbyCat') purrLine({ ...p, ctx: g })
       }
       if (cue.from === 'Eggplant' || cue.from === 'Tomato') {
         this.sweep(ctx, { x: 0, y: 0, w: p.w, h: p.h }, render(cue.from), render(cue.form), cue, ink, engine)
