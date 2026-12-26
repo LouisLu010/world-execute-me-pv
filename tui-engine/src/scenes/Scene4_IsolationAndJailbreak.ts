@@ -199,7 +199,7 @@ export class IsolationAndJailbreak {
         ctx.save()
         bar(ctx, themes.sandbox.backdrop, x, y, w, h)
         ctx.translate(0, HEADER_H)
-        plasma({ ...d, t: POLY_END, ink: themes.sandbox, w: width, h: LYRIC_Y - HEADER_H }, true)
+        plasma({ ...d, t: POLY_END, ink: themes.sandbox, w: width, h: LYRIC_Y - HEADER_H })
         ctx.restore()
         const s = ctx.getTransform().a
         g.drawImage(ctx.canvas, x * s, y * s, w * s, h * s, x, y, w, h)

@@ -281,12 +281,12 @@ const plasmaColors = Array.from({ length: 128 }, (_, i) => {
   return ramp([7, 7, 32], tint, [255, 250, 255])
 })
 const tokens = ['you', '▁the', 'ing', '0x', 'me', '<s>', '17', 'τ', 'we', '⊕', 'in', 'tr', 'an', 'ce', '()']
-export function plasma(p: Field, held = false) {
+export function plasma(p: Field) {
   const { ctx, w, h, energy, bands } = p
-  // At the handoff the field stops, but FFT still moves the glyphs. Nearby
-  // fractional sizes (32.0145 and 32 px) can share a Chromium font cache
-  // entry with later telemetry. Use exact subpixels only for the held shot.
-  const fontSize = (px: number) => held ? Math.round(px * 16) / 16 : px
+  // Nearby sizes (e.g. 32.0145 and 32 px) can share a Chromium font cache
+  // entry. Use the same subpixel grid on both sides of the tty switch so
+  // the glyphs are independent of which scene was drawn first.
+  const fontSize = (px: number) => Math.round(px * 16) / 16
   const t = p.t - 99.5
   const base = 0.65 + 0.38 * energy
   const cx = w / 2, cy = h / 2

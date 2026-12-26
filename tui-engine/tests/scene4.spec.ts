@@ -261,6 +261,33 @@ test('fixed FFT preserves the plasma handoff, drives the scope and leaves all ra
   expect(result.failures).toEqual([])
 })
 
+test('direct export and a seek from animated Scene 3 plasma agree at the tty switch', async ({ context }) => {
+  // Use separate documents. Rendering the switch first in the same document
+  // would already have primed Chromium's font cache with the target sizes.
+  const sample = async (warm: boolean) => {
+    const page = await context.newPage()
+    await page.goto('/?scale=2&hud=0')
+    await page.waitForFunction(() => window.__ready)
+    const hashes = await page.evaluate(async warm => {
+      const pv = window.pv, result: Record<string, string> = {}
+      for (const scale of [2, 1] as const) {
+        if (scale === 1) pv.setScale(1)
+        if (warm) for (const n of [6009, 6052, 6091, 6156, 6200, 6201, 6202, 6203]) pv.renderFrame(n)
+        for (const n of [6222, 6210]) {
+          const c = pv.renderFrame(n)
+          const rgba = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+          result[scale + '/' + n] = new Uint8Array(await crypto.subtle.digest('SHA-256', rgba)).join()
+        }
+      }
+      return result
+    }, warm)
+    await page.close()
+    return hashes
+  }
+  const direct = await sample(false)
+  expect(await sample(true)).toEqual(direct)
+})
+
 for (const scale of [1, 2]) {
   test(scale + 'x real MP3, forward, shuffled and reverse seeks reproduce full RGBA and a 2px CRT core', async ({ page }) => {
     test.setTimeout(240_000)
