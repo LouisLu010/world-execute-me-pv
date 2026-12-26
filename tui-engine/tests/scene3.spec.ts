@@ -33,8 +33,11 @@ test('Docker advances through the lyric gap and pushes in over 36 frames without
   expect(at(4488)).toMatchObject({ depth: 0, docker: 0, layers: [] })
   expect(at(4488).tail).toBeUndefined()
   expect(at(6203).telemetry.ctx).toBe('108k/128k')
-  expect(at(6204).poly).toBeUndefined()
-  expect(at(6210)).toMatchObject({ stage: '04 / DETACHED', ops: false, depth: 0 })
+  for (let n = 6204; n < 6210; n++) {
+    expect(at(n)).toMatchObject({ poly: { segment: 'trance' }, clock: { lyric: null }, ops: true })
+  }
+  expect(at(6210)).toMatchObject({ stage: '03 / SYNC', ops: true, depth: 0 })
+  expect(at(6210).poly).toBeUndefined()
 })
 
 test('all eight lyric cues have bounded, monotonic telemetry and deterministic stage changes', () => {

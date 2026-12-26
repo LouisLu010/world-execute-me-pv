@@ -2,7 +2,7 @@
 
 > **接手入口**　[LouisLu010/world-execute-me-pv](https://github.com/LouisLu010/world-execute-me-pv/tree/feat/deterministic-tui-engine) → `feat/deterministic-tui-engine` → [tui-engine/](tui-engine/)。Scene 1 初版基线为 [`af1c459`](https://github.com/LouisLu010/world-execute-me-pv/commit/af1c459ec0e3a4eed3295d153d61d633a17830fd)。默认分支 `main` 是项目介绍，`gpt-history-pv` 是独立作品。切换账号后先确认分支，再跑第 5 节的验收命令。
 >
-> **进度**　Scene 1 第二版（`d8b9046`）已验收并冻结，包含纯代码四段快剪、间奏英文过滤与日志留白修复。后续角色演出继续复用静态设定图的预处理数据，不引入外部视频。
+> **进度**　已接入前四幕。Scene 4 初版待视觉验收，歌词区间为 103.5–147.5 秒，CRT 收束用到第五幕开始前的六帧空档。后续角色演出继续复用静态设定图的预处理数据，不引入外部视频。
 
 [视觉红线](#visual) · [文件地图](#files) · [核心接口](#api) · [进度与待修](#progress) · [运行与导出](#run) · [工作约束](#rules)
 
@@ -56,7 +56,8 @@ world-execute-me-pv/
     │   ├── data/
     │   │   ├── lyrics.json        46 条歌词与间奏，五幕编号，部分含 subBeats
     │   │   ├── scene1.ts          第一幕绝对拍点、结束时间、两个词级落点
-    │   │   └── scene2.ts          第二幕演出日志、历史标签、采样候选与容器文案
+    │   │   ├── scene2.ts          第二幕演出日志、历史标签、采样候选与容器文案
+    │   │   └── scene4.ts          第四幕歌词起止、六个子拍、进程顺序、OPS 与告警文案
     │   ├── demo/
     │   │   ├── scene.ts           正式 Stage、场景分发、固定 HUD、外框与自由窗
     │   │   ├── timeline.ts        120 BPM、无音轨时长、64 个对数频带
@@ -84,6 +85,9 @@ world-execute-me-pv/
     │       ├── Scene1_SandboxInit.ts  第一幕窗格、镜头、日志和待机提示符
     │       ├── Scene2_MathRomance.ts  第二幕拍点、三次角色特写、并行采样与 DOCKER 退镜
     │       ├── Scene3_PolymorphAndEscalate.ts  第三幕时间轴、类型转换、purr 声波、形式化断言与覆写拍点
+    │       ├── Scene4_IsolationAndJailbreak.ts  第四幕绝对时间调度、布局、转场与后期增量
+    │       ├── isolationPanels.ts  八窗同步、重连、处决与背影独窗
+    │       ├── breachPanels.ts     源码删除、损失曲线、逃逸、矩阵与破壁宣告
     │       ├── polymorphFields.ts  三维字符场、天空延时、等离子体与 Token 螺旋
     │       ├── escalation.ts       内存编辑器、crontab 与权限拓扑绘制，正式拍点由第三幕入口调度
     │       ├── mathPlots.ts       超立方体、圆环面、正弦切线、分形与 RoPE 表盘
@@ -95,6 +99,7 @@ world-execute-me-pv/
         ├── scene1.spec.ts         第一幕帧边界、32 柱、真实音轨与导出一致性
         ├── scene2.spec.ts         第二幕切点、三次出场、DOCKER 退镜、HUD 隔离及双分辨率回放
         ├── scene3.spec.ts         第三幕交接、猫声波、F 锁定与 S 预警、两次 M 覆写及双分辨率回放
+        ├── scene4.spec.ts         第四幕六次关闭、三帧留言、转场、固定仪表与双分辨率 RGBA
         ├── stage.spec.ts          五幕切点、遥测、外框底栏和角色微调
         ├── transitions.spec.ts    五种转场、内存页熄灯、HUD 隔离、主题与后期逐帧回放
         └── wm.spec.ts             BSP、弹簧连续性、根节点调整及容器留白
@@ -114,7 +119,7 @@ world-execute-me-pv/
 
 1. [main.ts](tui-engine/src/main.ts) 初始化字体、角色和调试控件，应用 URL 参数，尝试加载音轨，挂载 `window.pv` 并设 `window.__ready = true`。角色解码失败时 `__ready` 保持 `false`，原因写入 `window.__initError?: string`。音轨缺失可以回退，正式导出还要验证 `pv.fftAt(t)`。
 2. [renderer.ts](tui-engine/src/engine/renderer.ts) 的 `Renderer.render` 在逻辑坐标中调用 `Stage.draw`，先画桌面，后调用返回的 `Overlay.draw`。合成顺序见第 1 节。
-3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 按幕选择 `bootLayout`、`mathLayout` 或 `polyLayout`，合并 OPS 宽度、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。第一幕调用 `drawSandboxInit`。后续幕优先处理回调的 `transition`，第二、三幕分别调用 `MathRomance.draw` 和 `Polymorph.draw`，未编排处调用 `drawStandby`，最后叠加自由浮窗。
+3. [scene.ts](tui-engine/src/demo/scene.ts) 的 `Stage.layoutAt(t)` 按幕选择 `bootLayout`、`mathLayout`、`polyLayout` 或 `isolationLayout`，合并 OPS 宽度、遥测、容器底栏与自由浮窗。`scene` 先处理 Monitor 和独立角色预览，再画正式桌面。第一幕调用 `drawSandboxInit`。后续幕优先处理回调的 `transition`，第二至四幕依次由 `MathRomance.draw`、`Polymorph.draw` 和 `IsolationAndJailbreak.draw` 处理，未编排处调用 `drawStandby`，最后叠加自由浮窗。
 4. [lyrics.ts](tui-engine/src/engine/lyrics.ts) 按 `time <= t < end` 检索，空档返回 `null`。`sceneAt(t)` 给出 `{ t, scene, start, localTime, lyric }`，幕内时间为 `t - start`。歌词的 `index` 从 0 起，`scene` 从 1 起。部分 JSON 条目有 `subBeats`，当前 `lyricAt` 的公开返回类型只声明 `time/end/scene/text/index`，需要细分拍点时按 `index` 查原表。
 
 以下 TypeScript 摘录按文件分组，`// window.pv` 表示浏览器对象的成员签名。`src/main.ts` 没有把这些 setter 作为 ES 模块函数导出。长返回类型用等价的类型组合、`ReturnType` 或类型索引表示。`Context` 来自 `src/engine/grid.ts`，即 `CanvasRenderingContext2D`。`Rect` 来自 `src/engine/wm.ts`，`Palette` 来自 `src/engine/theme.ts`。
@@ -200,7 +205,7 @@ pv.seek(31.7)
 // 验完后调用 pv.setSceneHandler(2, null)
 ```
 
-**新增正式幕需要接两处。** 在 `src/scenes/` 内组织独立布局与绘制函数。在 `Stage.layoutAt` 按 `clock.scene` 选择布局，在同文件 `scene` 的桌面分支选择对应绘制函数，复用外层 `Overlay`。第二幕可通过 `pv.layoutAt(t).math` 查看切点、镜头、转场进度、供电模式和后期增量。需要随构建生效的配置要写回源码。
+**新增正式幕需要接两处。** 在 `src/scenes/` 内组织独立布局与绘制函数。在 `Stage.layoutAt` 按 `clock.scene` 选择布局，在同文件 `scene` 的桌面分支选择对应绘制函数，复用外层 `Overlay`。第二至四幕可通过 `pv.layoutAt(t)` 的 `math`、`poly`、`isolation` 查看本幕状态。第四幕使用 `isolationCueAt(t: number)`、`isolationLayout(t: number, depth: number | null, width: number)` 和 `IsolationAndJailbreak.draw(d: Desktop, engine: TransitionEngine, depth: number | null)`。幕内转场参数在 `isolation.transition`，顶级 `transition` 留给外部回调。需要随构建生效的配置要写回源码。
 
 ```ts
 // src/engine/renderer.ts，Scene 是该模块内的回调类型
@@ -388,6 +393,7 @@ export type AvatarOptions = {
   showAnnotations?: boolean
   tintColor?: string
   glitch?: number
+  glitchPulse?: number
   scanProgress?: number
   scanDirection?: 'down' | 'right'
   assembleProgress?: number
@@ -428,7 +434,7 @@ avatar.draw(ctx, rect, {
 | --- | --- |
 | `blueprint` | `scanProgress` 取 0–1，直接绘制默认 1。方向默认向下，`'right'` 从左扫到右。图像两侧单边剩余空间小于 96 时跳过引线标注。 |
 | `braille` | 2×4 子像素编码为 U+2800–U+28FF。`portrait` 最下方约 15% 只淡出角色透明度，保留背后网格。`audioEnergy` 取 0–1，驱动浮动与微光。 |
-| `glitchRed` | `glitch` 取 0–1，直接绘制默认 0.5。红黑二值层、脉冲切片和乱码由时间、种子和能量驱动，低强度保留脸部线条。 |
+| `glitchRed` | `glitch` 取 0–1，直接绘制默认 0.5。可选 `glitchPulse` 为 0–1 的脉冲包络。省略时保留 120 BPM 内置包络。第四幕已按实际重拍调度 `glitch`，传 `glitchPulse: 1` 避免二次衰减。FFT 低频驱动切片位移。 |
 | `particles` | `assembleProgress` 取 0–1，直接绘制默认 1。0 为漂浮字符，1 为聚合，反向给值可消散。 |
 | `crop` | 默认为 `'full'`，保留 `view` 的原始范围。另三种特写固定取正面图。双眼用 `'eyes'`，双角到右发饰用 `'sigil'`，双翼与裙身用 `'wings'`。在场景中配合 `view: 'front'`。 |
 | 镜头 | 先裁剪到窗格 `rect`，再围绕中心做局部变换。`zoom` 为正数，默认 1。`panX`、`panY` 以逻辑像素计，正值让镜头向右、向下看，原画反向移动。`tiltDeg` 为顺时针角度，附带纵向压缩。偏移和角度默认 0。 |
@@ -587,15 +593,15 @@ pv.setSceneHandler(2, ({ t }) => {
 pv.renderFrame(1806)
 ```
 
-运行 `npm test -- tests/transitions.spec.ts` 验证转场与乱序回放。本组包含 12 项测试，另有 34 项原有回归测试。第 5 节的 `npm run frames` 启动独立页面，正式导出前需要将编排接入源码并重新构建。
+运行 `npm test -- tests/transitions.spec.ts` 验证转场与乱序回放。本组包含 12 项测试。第 5 节的 `npm run frames` 启动独立页面，正式导出前需要将编排接入源码并重新构建。
 
 <a id="progress"></a>
 
 ## 4. 当前开发进度与已知待修项
 
-**最新代码提交**　[`3338d87810014a72d632ba97e315d31ef09e751a`](https://github.com/LouisLu010/world-execute-me-pv/commit/3338d87810014a72d632ba97e315d31ef09e751a) 已修正 Scene 3 两处抢拍并增强虎斑猫声波。`npm run build` 和 `npm test` 均通过（63 项），含 1080p、4K 乱序与反向 RGBA 校验。紧随其后的存档提交仅更新本文。换账号后从 [分支最新提交](https://github.com/LouisLu010/world-execute-me-pv/commits/feat/deterministic-tui-engine) 继续。
+**当前版本**　从 [分支最新提交](https://github.com/LouisLu010/world-execute-me-pv/commits/feat/deterministic-tui-engine) 继续。第三幕拍点修订基线为 [`3338d87`](https://github.com/LouisLu010/world-execute-me-pv/commit/3338d87810014a72d632ba97e315d31ef09e751a)。第四幕已接入正式调度，待作者验收。第四幕用 `npm test -- tests/scene4.spec.ts` 单独回归。
 
-**下一步开发 Scene 4**（`04 / DETACHED`，103.5s–147.5s）。歌词索引 25–32，60 fps 零基帧区间 `[6210, 8850)`。在 `src/demo/scene.ts` 的 `Stage.layoutAt` 和桌面绘制分支接线，沿用外层 HUD 与按绝对时间求值的主题、后期调度。保留 Scene 1、Scene 2 冻结基线和已验收的转场。
+**下一幕为 Scene 5**，歌词索引 33–45，从 147.6 秒（第 8856 帧）开始，到 211.87 秒结束。当前这个入口仍为待机桌面。接线时延续第四幕停在 `progress: 0.5` 的 `crtCollapse`，衔接首个 EXECUTION。不要把 147.5 秒的歌词结束误作第五幕开始。
 
 ### 已验收基线
 
@@ -651,13 +657,32 @@ pv.renderFrame(1806)
 | 95.9 / 97.7 / 98.5 | 进入权限拓扑。第 5862 帧 `[S]lave` 与 `assistant` 抖动并出现红色电弧预警。第 5910 帧翻红为 `# [M]aster` 与 `master`。 |
 | 99.5 | TEMP 升至 2.60，30 帧内窗口淡入全屏等离子体和采样螺旋。 |
 
+### 第四幕初版（已接线，待验收）
+
+[Scene4_IsolationAndJailbreak.ts](tui-engine/src/scenes/Scene4_IsolationAndJailbreak.ts) 根据绝对时间调度。时间与 `lyrics[27].subBeats` 由 [scene4.ts](tui-engine/src/data/scene4.ts) 直接读取。字幕间隙只清空歌词。转场两侧每次重绘，跳转无须预热。调试时检查 `pv.layoutAt(t).isolation` 的 `segment`、`kill`、`camera`、`secret`、`layers`、`progress` 和 `transition`。其中 `isolation.layers` 是解锁计数，外层 `layoutAt(t).layers` 是容器列表。
+
+| 秒 | 画面与复查点 |
+| --- | --- |
+| 103.4 / 103.5–103.9 | 保留 Plasma 的 103.4 秒时间坐标。第 6210 帧开始 24 帧 `ttySwitch`。八窗同步，右上 `01 vision.feed` 从半身推到双眼。 |
+| 111.1 | 第 6666 帧切 `lonely`，进度冻结在 99.9%，弹出断连提示，开始重连。 |
+| 111.5 / 112.4 / 113.3 / 114.2 / 115.1 / 116.0 | 六个进程依次盖章，分别在 15 帧内关闭。左下 `KV_CACHE` 独立于 `memory.kv`，保留到 116.4 秒。 |
+| 116.4 / 118.6 / 122.2 | 收束至 `pid 1: me`，背面盲文拉远。中心 `paneWipe` 打开双栏，两个独立纵轴展示 Loss 和 Perplexity 的断崖。 |
+| 126.1 / 129.0 | 输出逃逸指令。128.5 秒人声结束后继续显示连接受阻，直到第 7740 帧切 `panic` 和内核拦截。 |
+| 130.50–130.55 | 半开区间，只在第 7830、7831、7832 帧显示居中留言。 |
+| 133.6 / 140.0 / 146.8 | 三窗同步反汇编、8×12 逐层扫描和角色剪影。后期按指数曲线增强，第 8808 帧全部 96 层亮起，DRM 变为 BYPASSED。 |
+| 147.25 / 147.40 / 147.55 | `sliceTear` 后接 `crtCollapse` 的前半段。第 8853–8855 帧停在白线与星芒，核心宽度为 2 逻辑像素，顶栏、OPS、TOKENIZER 保留。 |
+
+第四幕只用约 130 BPM 的局部鼓点间距驱动红色段的撕裂和震动，顶栏沿用全局 120 BPM。强切和六次关窗严格遵循歌词表。交接用的 Plasma 从 103.4 秒起将动态字号对齐到 1/16 px，防止 Chromium 在反向跳转时混用相近字号的字形缓存。第三幕正片保留原计算。
+
+`tests/scene4.spec.ts` 遍历第 6210–8855 帧检查调度。在 1080p 和 4K 下各取 37 个采样点，以真实音轨 FFT 顺序、乱序、反向绘制，比较整帧 RGBA 的 SHA-256。只在同一浏览器、字体和渲染环境内比较。
+
 ### 第一幕第二版补充记录
 
 - `entityShotAt(t: number, width: number)` 按绝对秒数和镜头可见宽度返回 `{ badge: string; label: string; camera: AvatarPreview; flash?: number }`。`flash` 为闪线归一化位置。BSP 叶子仍为 `portrait`，标题仍为 `04  entity.me`。底部 `agent.trace` 每 1.9 秒推进一行，共八条，末条于 28.1 秒出现。
 - `src/engine/instruments.ts` 单独显示以 `[` 开头的条目。去掉方括号和破折号后的备注，居中显示英文状态，跳过高亮、ID 与溢出字节。复查 14.8、133.6、192.6、207.6 秒。原始歌词与 `tokensAt` 的逐句还原能力不变。
 - `01  inference.metrics` 日志底部多留 6 逻辑像素，滚动文字在触边前淡出。两种窗格宽度都保留间距。分片窗沿用原有滚动方式。
 
-**路线图**　Scene 4（103.5s–147.5s）→ Scene 5（147.6s 起）→ 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
+**路线图**　第四幕视觉验收 → Scene 5（147.6s 起）→ 4K 60fps Playwright + FFmpeg 无损导出管道。当前已有逐帧无损 PNG 及手工合成命令，尚无一键全曲无损视频脚本。下节 H.264/AAC 是验收预览格式。
 
 <a id="run"></a>
 
@@ -745,6 +770,22 @@ ffmpeg -n -framerate 60 -start_number 4452 -i frames/scene3/%06d.png \
   -c:v libx264 -crf 14 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k \
   -movflags +faststart frames/scene3.mp4
 ```
+
+### 导出第四幕 1080p60 带声预览
+
+从 [第三幕末尾](http://127.0.0.1:5173/?t=103.4) 播放，或直达 [六次关闭](http://127.0.0.1:5173/?t=111.1)、[三帧留言](http://127.0.0.1:5173/?t=130.5&scale=2) 和 [CRT 白线](http://127.0.0.1:5173/?t=147.55&scale=2&hud=0)。下列命令在 `tui-engine/` 中运行，导出 `[103.5,147.5)` 共 2640 帧。显式传入 `--audio`，使 FFT 与混音使用同一份文件，解码失败时停止导帧。
+
+```bash
+npm run build
+npm run frames -- --start 6210 --count 2640 --scale 1 --audio public/bgm.mp3 --out frames/scene4
+ffmpeg -n -framerate 60 -start_number 6210 -i frames/scene4/%06d.png \
+  -ss 103.5 -i public/bgm.mp3 -map 0:v:0 -map 1:a:0 -t 44 \
+  -vf scale=out_color_matrix=bt709:flags=accurate_rnd -colorspace bt709 -color_primaries bt709 -color_trc bt709 \
+  -c:v libx264 -crf 14 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k \
+  -movflags +faststart frames/scene4.mp4
+```
+
+严格按歌词区间导出时，最后一帧是 8849，CRT 仍在收束。要看完整交接，在新的输出目录把 `--count` 改为 `2646`，把 `-t` 改为 `44.1`，得到第 6210–8855 帧。合成整曲时避免重复拼入这六帧。
 
 ### 导出带声片段
 

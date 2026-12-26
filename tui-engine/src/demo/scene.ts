@@ -3,6 +3,7 @@ import { HEIGHT, WIDTH } from '../engine/math'
 import { bootFeed, bootLayout, bootTelemetry, drawSandboxInit, drawStandby } from '../scenes/Scene1_SandboxInit'
 import { mathCueAt, mathFeed, mathInk, mathLayout, MathRomance, MATH_END } from '../scenes/Scene2_MathRomance'
 import { polyCueAt, polyFeed, polyLayout, Polymorph, POLY_END, POLY_START } from '../scenes/Scene3_PolymorphAndEscalate'
+import { isolationCueAt, isolationLayout, IsolationAndJailbreak } from '../scenes/Scene4_IsolationAndJailbreak'
 import { BOOT_END } from '../data/scene1'
 import { BPM, bandsAt } from './timeline'
 import { LYRIC_Y, type ShellId } from '../engine/wm'
@@ -46,6 +47,7 @@ export class Stage {
   readonly floating = new FloatingLayer()
   readonly romance = new MathRomance()
   readonly polymorph = new Polymorph()
+  readonly isolation = new IsolationAndJailbreak()
   readonly transitions = new TransitionEngine()
   readonly avatarRenderer = new AvatarRenderer(() => this.theme)
   avatar: AvatarPreview | null = null
@@ -62,16 +64,19 @@ export class Stage {
       ? mathCueAt(t) : undefined
     // Bridge the six silent frames after Scene 2 without inserting the standby desktop.
     const hold = !this.monitor && !avatar && t >= MATH_END && t < POLY_START
-    const poly = !this.monitor && !avatar && clock.scene === 3 && t < POLY_END ? polyCueAt(t) : undefined
+    // Hold plasma across the silent gap before the incoming tty switch.
+    const poly = !this.monitor && !avatar && clock.scene === 3 ? polyCueAt(Math.min(t, POLY_END)) : undefined
+    const isolation = !this.monitor && !avatar && clock.scene === 4 ? isolationCueAt(t) : undefined
     const tail = hold || poly?.from === 'docker' ? mathCueAt(MATH_END - 1 / 60) : undefined
-    const theme = visual?.theme ?? poly?.theme ?? math?.theme ?? this.theme
-    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : math || hold ? mathFeed : poly ? polyFeed : undefined)
+    const theme = visual?.theme ?? isolation?.theme ?? poly?.theme ?? math?.theme ?? this.theme
+    const feed = cue?.ops ?? this.feed ?? (boot ? bootFeed : math || hold ? mathFeed : poly ? polyFeed : isolation?.feed)
     const ops = this.opsVisible ?? (feed ? feed.ops.length > 0 : this.monitor)
     const width = WIDTH - (ops ? OPS_W : 0)
     const depth = this.depth ?? cue?.depth ?? null
-    const layout = poly ? { ...polyLayout(t, depth, width), boot: null }
+    const layout = isolation ? { ...isolationLayout(t, depth, width), boot: null }
+      : poly ? { ...polyLayout(t, depth, width), boot: null }
       : math || hold ? { ...mathLayout(t, depth, width), boot: null } : bootLayout(t, depth, width)
-    const base = boot ? bootTelemetry(t) : poly?.telemetry ?? math?.telemetry ?? tail?.telemetry ?? defaults
+    const base = boot ? bootTelemetry(t) : isolation?.telemetry ?? poly?.telemetry ?? math?.telemetry ?? tail?.telemetry ?? defaults
     const telemetry = patchTelemetry(patchTelemetry(base, this.telemetry), cue?.telemetry ?? {})
     if (this.monitor) {
       telemetry.drm ??= 'LOCKED'
@@ -82,9 +87,10 @@ export class Stage {
     }))
     return {
       ...layout, layers, clock, floating: this.floating.at(t), lyricY: LYRIC_Y,
-      telemetry, width, ops, feed, stage: cue?.stage ?? (this.label || stageName(clock.scene)),
+      telemetry, width, ops, feed, stage: cue?.stage ?? (this.label || isolation?.stage || stageName(clock.scene)),
       overflow: cue?.tokenOverflow ?? this.tokenOverflow ?? theme === 'panic',
-      theme, math, poly, tail, depthOverride: depth, fxDelta: visual?.fxDelta ?? poly?.fxDelta ?? math?.fxDelta,
+      theme, math, poly, isolation, tail, depthOverride: depth,
+      fxDelta: visual?.fxDelta ?? isolation?.fxDelta ?? poly?.fxDelta ?? math?.fxDelta,
       transition: avatar ? undefined : visual?.transition,
       avatar: avatar && visual?.theme ? { ...avatar, theme } : avatar,
     }
@@ -156,6 +162,11 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
   else if (layout.transition) {
     const { canvasA, canvasB, ...options } = layout.transition
     stage.transitions.compose(ctx, overlay.desktop, canvasA, canvasB, { ...options, ink: options.ink ?? ink })
+  } else if (layout.isolation) {
+    stage.isolation.draw({
+      ctx, t, ink, theme: layout.theme, bands, energy, avatar: stage.avatarRenderer,
+      width, windows: layout.windows, cue: layout.isolation,
+    }, stage.transitions, layout.depthOverride)
   } else if (layout.poly || layout.math || layout.tail) {
     const shot = { t, ink, theme: layout.theme, bands, energy, avatar: stage.avatarRenderer }
     const previous = (g: Context, windows: typeof layout.windows) => {
@@ -163,7 +174,7 @@ function scene(ctx: Context, stage: Stage, t: number, fft?: Uint8Array): Overlay
         layout.tail ? { ...shot, t: MATH_END - 1 / 60 } : shot, stage.transitions)
     }
     if (layout.poly) stage.polymorph.draw(ctx, { width, windows: layout.windows, poly: layout.poly },
-      shot, stage.transitions, layout.depthOverride, previous)
+      { ...shot, t: Math.min(t, POLY_END) }, stage.transitions, layout.depthOverride, previous)
     else previous(ctx, layout.windows)
   } else drawStandby(ctx, width, t, ink)
   for (const p of layout.floating) {

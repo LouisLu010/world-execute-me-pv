@@ -451,7 +451,7 @@ export class Polymorph {
       const box = { x: 0, y: HEADER_H, w: width, h: LYRIC_Y - HEADER_H }
       ctx.save()
       ctx.translate(0, HEADER_H)
-      plasma({ ...scene, ctx, w: box.w, h: box.h })
+      plasma({ ...scene, ctx, w: box.w, h: box.h }, scene.t >= POLY_END)
       ctx.restore()
       if (windows.length) {
         // Fade the whole outgoing desktop once. Per-stroke alpha would leave

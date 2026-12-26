@@ -281,8 +281,12 @@ const plasmaColors = Array.from({ length: 128 }, (_, i) => {
   return ramp([7, 7, 32], tint, [255, 250, 255])
 })
 const tokens = ['you', '▁the', 'ing', '0x', 'me', '<s>', '17', 'τ', 'we', '⊕', 'in', 'tr', 'an', 'ce', '()']
-export function plasma(p: Field) {
+export function plasma(p: Field, held = false) {
   const { ctx, w, h, energy, bands } = p
+  // At the handoff the field stops, but FFT still moves the glyphs. Nearby
+  // fractional sizes (32.0145 and 32 px) can share a Chromium font cache
+  // entry with later telemetry. Use exact subpixels only for the held shot.
+  const fontSize = (px: number) => held ? Math.round(px * 16) / 16 : px
   const t = p.t - 99.5
   const base = 0.65 + 0.38 * energy
   const cx = w / 2, cy = h / 2
@@ -321,7 +325,7 @@ export function plasma(p: Field) {
     ctx.rotate(a + PI / 2 + (sin(a) > 0 ? PI : 0))
     ctx.globalAlpha = ease(f, 0, 0.1) * (1 - ease(f, 0.68, 1))
     const color = ['#93ffff', '#ff94dc', '#ccb1ff'][arm]
-    const sz = 11 + 29 * f + 7 * bands[i]
+    const sz = fontSize(11 + 29 * f + 7 * bands[i])
     ctx.font = '700 ' + sz + 'px ' + mono
     ctx.lineWidth = 5
     ctx.strokeStyle = '#090723'
@@ -330,6 +334,6 @@ export function plasma(p: Field) {
     ctx.fillText(label, 0, 0)
     ctx.restore()
   }
-  text(ctx, '2.60', 0, 1, 29 + energy * 6, '#ffffff', true, 'center')
+  text(ctx, '2.60', 0, 1, fontSize(29 + energy * 6), '#ffffff', true, 'center')
   ctx.restore()
 }

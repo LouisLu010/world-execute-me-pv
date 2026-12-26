@@ -27,6 +27,8 @@ export type AvatarOptions = {
   showAnnotations?: boolean
   tintColor?: string
   glitch?: number
+  /** Replace the default 120 BPM envelope. Use 1 for a pre-timed glitch curve. */
+  glitchPulse?: number
   scanProgress?: number
   scanDirection?: 'down' | 'right'
   assembleProgress?: number
@@ -176,7 +178,7 @@ function glitch(ctx: Context, layers: HTMLCanvasElement[], box: Rect, opts: Avat
   const { x, y, w, h } = box
   // A short 120 BPM envelope keeps the drawing intact between bursts. The
   // strength control gates which beats tear, while FFT drives displacement.
-  const pulse = (0.5 + 0.5 * Math.cos(opts.t * 4 * Math.PI)) ** 5
+  const pulse = clamp(opts.glitchPulse ?? (0.5 + 0.5 * Math.cos(opts.t * 4 * Math.PI)) ** 5)
   const burst = smooth((k - 0.24) / 0.72) * pulse
   if (burst < 0.025) {
     ctx.drawImage(layers[0], x, y, w, h)
